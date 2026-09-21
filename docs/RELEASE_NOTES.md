@@ -6,6 +6,22 @@ Update with `make release-note` (opens this file in `$EDITOR`) or `make release-
 
 ---
 
+## v1.6.0 — 2026-09-21
+
+### Added
+- feat: block screenshots and screen recording on Android
+- feat: admin-controlled photo download permission
+
+### Fixed
+- fix: pin pod deployment targets to iOS 15
+- fix: anchor the pre-push PEM pattern to line start
+- fix: purge signing key from repo and de-personalise public docs
+
+### Changed
+- docs: document upload key rotation
+
+---
+
 ## v1.5.0 — 2026-08-30
 
 ### Added

@@ -45,6 +45,12 @@
             </intent-filter>
         </activity>
 
+        <!-- Crop screen for image_cropper (New post screen). -->
+        <activity
+            android:name="com.yalantis.ucrop.UCropActivity"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.AppCompat.Light.NoActionBar"/>
+
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />

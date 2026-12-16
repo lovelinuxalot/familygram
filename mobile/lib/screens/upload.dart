@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -6,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_cropper/image_cropper.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../api/api_client.dart';
@@ -16,6 +18,7 @@ import '../state/tenant.dart';
 import '../util/error_message.dart';
 import '../util/log.dart';
 import '../widgets/mention_field.dart';
+import '../widgets/post_carousel.dart';
 
 // Two-tier WebP encoding via native platform codecs (flutter_image_compress).
 //   • full (2000 px / q82) — used when sharing or downloading the post.
@@ -32,6 +35,22 @@ const _kThumbQuality = 80;
 // number; this is just so the picker behaves sensibly when offline at boot.
 const _kFallbackMaxMedia = 5;
 
+// The plugin has no portrait 4:5 preset; ratio5x4 is landscape.
+class _Ratio4x5 implements CropAspectRatioPresetData {
+  const _Ratio4x5();
+  @override
+  (int, int)? get data => (4, 5);
+  @override
+  String get name => '4:5';
+}
+
+const _kCropPresets = <CropAspectRatioPresetData>[
+  CropAspectRatioPreset.original,
+  CropAspectRatioPreset.square,
+  _Ratio4x5(),
+  CropAspectRatioPreset.ratio16x9,
+];
+
 class UploadScreen extends ConsumerStatefulWidget {
   const UploadScreen({super.key});
   @override
@@ -46,6 +65,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   String? _error;
   final _caption = TextEditingController();
   final _picker = ImagePicker();
+  final _previewCtrl = PageController();
   // Audience for multi-family users: which tenants the post goes to.
   // Pre-selected to the active family in initState; single-family users
   // never see the chips and this stays a one-element set.
@@ -61,6 +81,13 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     super.initState();
     final active = ref.read(activeTenantProvider);
     if (active != null) _selectedTenants.add(active);
+  }
+
+  @override
+  void dispose() {
+    _previewCtrl.dispose();
+    _caption.dispose();
+    super.dispose();
   }
 
   Future<void> _pickFromCamera() async {
@@ -121,6 +148,54 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
   void _removeAt(int index) {
     setState(() { _items.removeAt(index); });
+  }
+
+  // Crop always starts from the original picked file. See docs/design/2026-12-16-upload-crop.md.
+  Future<void> _cropAt(int i) async {
+    if (_processing || _uploading) return;
+    final old = _items[i];
+    setState(() { _processing = true; _error = null; });
+    try {
+      final cropped = await ImageCropper().cropImage(
+        sourcePath: old.source.path,
+        compressQuality: 100,
+        uiSettings: [
+          AndroidUiSettings(
+            toolbarTitle: 'Crop',
+            initAspectRatio: CropAspectRatioPreset.original,
+            lockAspectRatio: false,
+            aspectRatioPresets: _kCropPresets,
+          ),
+          IOSUiSettings(title: 'Crop', aspectRatioPresets: _kCropPresets),
+        ],
+      );
+      if (cropped == null) {
+        if (mounted) setState(() { _processing = false; });
+        return;
+      }
+      final Uint8List bytes;
+      try {
+        bytes = await cropped.readAsBytes();
+      } finally {
+        File(cropped.path).delete().ignore();
+      }
+      final p = await _processImage(bytes);
+      if (!mounted) return;
+      final j = _items.indexOf(old);
+      if (j < 0) {
+        setState(() { _processing = false; });
+        return;
+      }
+      setState(() {
+        // New item has no mediaId, so a retry uploads the cropped version.
+        _items[j] = _PickedItem(source: old.source, full: p.full, thumb: p.thumb, width: p.width, height: p.height);
+        _processing = false;
+      });
+      if (_previewCtrl.hasClients) _previewCtrl.jumpToPage(j);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() { _processing = false; _error = friendlyError(e); });
+    }
   }
 
   String get _submitLabel {
@@ -265,11 +340,11 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                         ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                         : const Icon(Icons.send),
                     label: Text(_submitLabel),
-                    onPressed: _uploading ? null : _submit,
+                    onPressed: _uploading || _processing ? null : _submit,
                   ),
                   const SizedBox(height: 8),
                   OutlinedButton(
-                    onPressed: _uploading ? null : () => setState(() { _items.clear(); }),
+                    onPressed: _uploading || _processing ? null : () => setState(() { _items.clear(); }),
                     child: const Text('Start over'),
                   ),
                 ],
@@ -304,11 +379,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   }
 
   Widget _carouselPreview() {
-    // First image sets the aspect ratio of the preview pane; later images
-    // are letter-boxed inside it so the layout doesn't jump per page.
-    final first = _items.first;
-    final ar = first.height > 0 ? first.width / first.height : 1.0;
-    final ctrl = PageController();
+    // Tallest photo sets the pane ratio (see paneAspectRatio); others are letter-boxed.
+    final ar = paneAspectRatio(_items.map((it) => it.height > 0 ? it.width / it.height : 1.0));
+    final ctrl = _previewCtrl;
     return Column(children: [
       AspectRatio(
         aspectRatio: ar,
@@ -338,7 +411,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                   child: AnimatedBuilder(
                     animation: ctrl,
                     builder: (_, __) {
-                      final page = ctrl.hasClients && ctrl.page != null ? ctrl.page!.round() : 0;
+                      // Clamp: after a remove, ctrl.page can point past the last photo until the next scroll.
+                      final page = (ctrl.hasClients && ctrl.page != null ? ctrl.page!.round() : 0).clamp(0, _items.length - 1);
                       return Text('${page + 1}/${_items.length}', style: const TextStyle(color: Colors.white, fontSize: 12));
                     },
                   ),
@@ -358,14 +432,31 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
           itemBuilder: (_, i) {
             final it = _items[i];
             return Stack(clipBehavior: Clip.none, children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: Image.memory(it.thumb, width: 64, height: 64, fit: BoxFit.cover),
+              Semantics(
+                button: true,
+                label: 'Crop photo ${i + 1}',
+                enabled: !(_uploading || _processing),
+                child: GestureDetector(
+                  onTap: _uploading || _processing ? null : () => _cropAt(i),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: Image.memory(it.thumb, width: 64, height: 64, fit: BoxFit.cover),
+                  ),
+                ),
+              ),
+              const Positioned(
+                left: 4, bottom: 4,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
+                    child: Padding(padding: EdgeInsets.all(3), child: Icon(Icons.crop, color: Colors.white, size: 12)),
+                  ),
+                ),
               ),
               Positioned(
                 top: -6, right: -6,
                 child: InkWell(
-                  onTap: _uploading ? null : () => _removeAt(i),
+                  onTap: _uploading || _processing ? null : () => _removeAt(i),
                   child: Container(
                     decoration: const BoxDecoration(color: Colors.black87, shape: BoxShape.circle),
                     padding: const EdgeInsets.all(2),

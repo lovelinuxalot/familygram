@@ -1,7 +1,16 @@
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import '../config.dart';
 import '../models/models.dart';
+
+// Video upload failure with a video-specific message (friendlyError shows it).
+class VideoUploadException implements Exception {
+  final String message;
+  const VideoUploadException(this.message);
+  @override
+  String toString() => message;
+}
 
 class ServerConfig {
   final bool demoMode;
@@ -373,6 +382,52 @@ class ApiClient {
       }
     }
     throw lastError;
+  }
+
+  static const maxVideoBytes = 15 * 1024 * 1024;
+
+  // Stream one compressed MP4 to POST /media/video. No automatic retry: the
+  // upload screen offers Retry and resumes from the step that failed.
+  Future<String> uploadVideo(
+    File file, {
+    required int width,
+    required int height,
+    required int durationMs,
+    void Function(int sent, int total)? onProgress,
+  }) async {
+    const tooLarge = VideoUploadException('This video is too large to share.');
+    final length = await file.length();
+    if (length > maxVideoBytes) throw tooLarge;
+    try {
+      final r = await _dio.post(
+        '/media/video',
+        data: file.openRead(),
+        queryParameters: {'width': width, 'height': height, 'duration_ms': durationMs},
+        // Dio sets neither header for a Stream body; sendTimeout covers the whole body.
+        options: Options(
+          contentType: 'video/mp4',
+          headers: {Headers.contentLengthHeader: length},
+          sendTimeout: const Duration(minutes: 10),
+        ),
+        onSendProgress: onProgress,
+      );
+      if (r.statusCode == 413) throw tooLarge;
+      _ensureOk(r);
+      return (r.data as Map<String, dynamic>)['media_id'] as String;
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.sendTimeout) {
+        throw const VideoUploadException('The video upload took too long. Check your connection and tap Retry.');
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> uploadVideoCover(String mediaId, Uint8List webp) async {
+    final form = FormData.fromMap({
+      'thumb': MultipartFile.fromBytes(webp, filename: 'cover.webp', contentType: _mediaType('image/webp')),
+    });
+    final r = await _dio.post('/media/video/$mediaId/cover', data: form, options: _uploadOptions());
+    _ensureOk(r);
   }
 
   // Assemble a post from photos already uploaded via [uploadMedia]. Small JSON

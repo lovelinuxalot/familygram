@@ -18,6 +18,7 @@ import 'screens/admin_panel.dart';
 import 'screens/biometric_lock.dart';
 import 'screens/feed.dart';
 import 'screens/image_viewer.dart';
+import 'screens/video_viewer.dart';
 import 'screens/login.dart';
 import 'screens/not_allowed.dart';
 import 'screens/post_detail.dart';
@@ -87,6 +88,12 @@ class _FamilygramAppState extends ConsumerState<FamilygramApp> with WidgetsBindi
         GoRoute(path: '/user/:id', builder: (_, s) => UserProfileScreen(userId: s.pathParameters['id']!)),
         GoRoute(path: '/admin', builder: (_, __) => const AdminPanelScreen()),
         GoRoute(path: '/post/:id', builder: (_, s) => PostDetailScreen(postId: s.pathParameters['id']!)),
+        GoRoute(
+          path: '/video',
+          // Deep links and state restoration carry no post.
+          redirect: (_, s) => s.extra is Post ? null : '/',
+          builder: (_, s) => VideoViewerScreen(post: s.extra! as Post),
+        ),
         GoRoute(
           path: '/view',
           builder: (_, s) {

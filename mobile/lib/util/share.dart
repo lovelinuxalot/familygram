@@ -1,11 +1,14 @@
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../models/models.dart';
+import '../state/auth.dart';
 import 'error_message.dart';
+import 'video_cache.dart';
 
 // Download one of the post's full images to a temp file and hand it to the
 // system share sheet (Save to Photos, Messages, AirDrop, etc on iOS;
@@ -23,6 +26,27 @@ Future<void> sharePost(BuildContext context, Post post, {int idx = 0}) async {
   final origin = (box != null && box.hasSize)
       ? box.localToGlobal(Offset.zero) & box.size
       : null;
+  final subject = '${post.author.displayName} on Familygram';
+  final text = post.caption?.trim().isNotEmpty == true
+      ? '${post.author.displayName}: ${post.caption}'
+      : 'Shared from Familygram';
+  if (post.isVideo) {
+    final api = ProviderScope.containerOf(context, listen: false).read(apiClientProvider);
+    try {
+      final cached = await videoFile(api, post);
+      final dir = await getTemporaryDirectory();
+      final file = await cached.copy('${dir.path}/familygram-${post.id}.mp4');
+      await Share.shareXFiles([XFile(file.path, mimeType: 'video/mp4')],
+          subject: subject, text: text, sharePositionOrigin: origin);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not share video. ${friendlyError(e)}')),
+        );
+      }
+    }
+    return;
+  }
   try {
     final dio = Dio();
     final res = await dio.get<List<int>>(
@@ -39,10 +63,6 @@ Future<void> sharePost(BuildContext context, Post post, {int idx = 0}) async {
     final suffix = post.media.length > 1 ? '-${safeIdx + 1}' : '';
     final file = File('${dir.path}/familygram-${post.id}$suffix.jpg');
     await file.writeAsBytes(bytes);
-    final subject = '${post.author.displayName} on Familygram';
-    final text = post.caption?.trim().isNotEmpty == true
-        ? '${post.author.displayName}: ${post.caption}'
-        : 'Shared from Familygram';
     await Share.shareXFiles(
       [XFile(file.path)],
       subject: subject,

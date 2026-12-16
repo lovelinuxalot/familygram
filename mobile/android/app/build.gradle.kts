@@ -83,4 +83,9 @@ dependencies {
     // Required by flutter_local_notifications because it calls java.time.*
     // APIs that aren't available on Android < 26. Desugaring backports them.
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    // Video compress (VideoTools.kt). Keep the same version as video_player_android's media3-exoplayer.
+    val media3 = "1.9.2"
+    implementation("androidx.media3:media3-transformer:$media3")
+    implementation("androidx.media3:media3-effect:$media3")
+    implementation("androidx.media3:media3-common:$media3")
 }

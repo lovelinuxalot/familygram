@@ -141,6 +141,8 @@ erDiagram
         int idx PK
         text image_key
         text thumb_key
+        text kind
+        int duration_ms
         int width
         int height
     }
@@ -158,7 +160,7 @@ erDiagram
     }
 ```
 
-A `POSTS` row carries metadata (author, caption, time); the photos themselves live in `POST_MEDIA`, one row per photo, ordered by `idx` from 0. A single-photo post is just one `POST_MEDIA` row; a carousel is multiple. The Worker enforces a hard cap (`MAX_POST_MEDIA`, default 5) on the photo count per post — change the var in `backend/wrangler.jsonc` and redeploy to lift it. The mobile picker reads the same number off `GET /config` so client and server stay aligned.
+A `POSTS` row carries metadata (author, caption, time); the photos themselves live in `POST_MEDIA`, one row per photo, ordered by `idx` from 0. A single-photo post is just one `POST_MEDIA` row; a carousel is multiple. A video post has exactly one row with `kind = 'video'`: `image_key` is the MP4, `thumb_key` is the cover, and `duration_ms` is the length (migration 0011). For a video, the API returns the signed cover as `image_url` and the signed MP4 as `video_url`, so app builds without video support show the cover. The Worker enforces a hard cap (`MAX_POST_MEDIA`, default 5) on the photo count per post — change the var in `backend/wrangler.jsonc` and redeploy to lift it. The mobile picker reads the same number off `GET /config` so client and server stay aligned.
 
 **Backward-compat shim**: `decoratePost` in `backend/src/index.ts` mirrors `media[0]`'s `image_url` / `thumb_url` / `width` / `height` as top-level fields on the post JSON. Mobile builds shipped before the multi-photo migration read those top-level keys; the shim keeps them working (showing only the first photo) until every install in the wild has updated. Safe to delete the four `first?.*` lines and the comment above them once that's true.
 
@@ -169,6 +171,7 @@ Migrations live in `backend/migrations/`. Run them with `make worker-migrate` (l
 ## Storage layout in R2
 
 - `posts/<user_id>/<media_id>.<ext>` / `posts/<user_id>/<media_id>_thumb.<ext>` — staged-upload flow: full image (2000 px max edge, WebP q82) and display tier (1200 px, WebP q80). Keys are minted per *upload*, not per post — a "post to both families" pair of sibling posts points at the same objects. Older posts use the legacy `posts/<user_id>/<post_id>_<idx>.<ext>` or `posts/<user_id>/<post_id>.jpg` shapes; any key is fine, we read whatever `post_media.image_key` says.
+- `posts/<user_id>/<media_id>.mp4` / `posts/<user_id>/<media_id>_thumb.webp` — video post: H.265 MP4 (1080p max, 30 fps max, about 4 Mbit/s, 20 s max, 15 MB max), compressed on the phone, streamed raw to `POST /media/video`; the cover comes through `POST /media/video/:id/cover`. See `docs/design/2026-12-16-video-posts.md`.
 - `avatars/<user_id>/<version>.jpg`             — square 256 px avatar; version suffix busts client caches across uploads.
 
 `<idx>` is 0-based and matches the `POST_MEDIA.idx` column, so the carousel order in the UI follows the order on disk.
@@ -197,4 +200,4 @@ Client side, `cached_network_image` is configured with a stable `cacheKey` (the 
 - **Feed dedup for dual-tenant viewers** — a "post to both" pair shows up once per family feed; a member of both sees it twice when switching. Cosmetic only.
 - **Retire `users.is_demo`** — the demo world is tenant `demo` now; the flag only survives for the demo-token auth path and the admin users filter.
 - **Cloudflare Queues** for fan-out (e.g., notify all family members when a post is created).
-- **Cloudflare Stream** when video lands (paid, but native HLS + transcoding worth it).
+- **Cloudflare Stream** if video grows past short clips (paid, but native HLS + transcoding). Today the phone compresses 20 s clips to H.265 and R2 stores them.

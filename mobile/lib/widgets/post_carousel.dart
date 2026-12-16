@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../models/models.dart';
+import '../util/time.dart';
 import 'feed_image.dart';
 
 // Tallest photo sets the pane ratio (clamped 3:4..1.91:1), so mixed portrait/landscape posts all fit.
@@ -43,6 +44,8 @@ class _PostCarouselState extends State<PostCarousel> {
 
     final ar = paneAspectRatio(media.map(
         (m) => (m.width != null && m.height != null && m.height! > 0) ? m.width! / m.height! : 1.0));
+
+    if (post.isVideo) return _videoTile(context, post, ar);
 
     final fullUrls = media.map((m) => m.imageUrl).toList(growable: false);
     final fullKeys = media.map<String?>((m) => 'full:${post.id}:${m.idx}').toList(growable: false);
@@ -103,6 +106,39 @@ class _PostCarouselState extends State<PostCarousel> {
       ],
     );
   }
+}
+
+// Cover with a play icon; a tap opens the full-screen player.
+Widget _videoTile(BuildContext context, Post post, double ar) {
+  final m = post.firstMedia;
+  return AspectRatio(
+    aspectRatio: ar,
+    child: Semantics(
+      button: true,
+      label: 'Play video',
+      child: GestureDetector(
+        onTap: () => context.push('/video', extra: post),
+        child: Stack(fit: StackFit.expand, children: [
+          ColoredBox(
+            color: Colors.black,
+            child: MediaImage(url: m.thumbUrl, cacheKey: 'thumb:${post.id}:0', fit: BoxFit.contain),
+          ),
+          const Center(child: Icon(Icons.play_circle_fill, size: 64, color: Colors.white70)),
+          if (m.durationMs != null)
+            Positioned(
+              right: 8, bottom: 8,
+              child: DecoratedBox(
+                decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(12)),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  child: Text(formatClipDuration(m.durationMs!), style: const TextStyle(color: Colors.white, fontSize: 12)),
+                ),
+              ),
+            ),
+        ]),
+      ),
+    ),
+  );
 }
 
 class _Dots extends StatelessWidget {

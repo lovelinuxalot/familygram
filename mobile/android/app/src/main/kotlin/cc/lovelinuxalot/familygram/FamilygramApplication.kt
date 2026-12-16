@@ -2,6 +2,9 @@ package cc.lovelinuxalot.familygram
 
 import android.app.Activity
 import android.app.Application
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 
@@ -10,6 +13,11 @@ import android.view.WindowManager
 class FamilygramApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        // Screen recorders, also system ones such as Samsung's, must not take the app's sound.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            (getSystemService(AUDIO_SERVICE) as AudioManager)
+                .setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_NONE)
+        }
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
                 activity.window.setFlags(

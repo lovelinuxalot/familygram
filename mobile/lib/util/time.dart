@@ -30,3 +30,9 @@ String formatPostTime(int unixSeconds) {
 
 bool _sameDay(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month && a.day == b.day;
+
+// Clip length for a video, e.g. "0:07" or "1:05".
+String formatClipDuration(int ms) {
+  final s = (ms / 1000).round();
+  return '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+}

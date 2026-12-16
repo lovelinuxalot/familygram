@@ -580,7 +580,7 @@ async function sweepPendingMedia(env: Env, userId: string): Promise<void> {
     if (rows.length === 0) return;
     await Promise.all(rows.flatMap((r) => [
       env.MEDIA.delete(r.image_key).catch(() => {}),
-      env.MEDIA.delete(r.thumb_key).catch(() => {}),
+      r.thumb_key ? env.MEDIA.delete(r.thumb_key).catch(() => {}) : Promise.resolve(),
     ]));
     const ids = rows.map((r) => r.id);
     const placeholders = ids.map(() => '?').join(',');
@@ -632,6 +632,69 @@ u.post('/media', async (c) => {
   return c.json({ media_id: mediaId });
 });
 
+const MAX_VIDEO_BYTES = 15 * 1024 * 1024;
+const MAX_VIDEO_MS = 21_000;
+
+function intParam(v: string | undefined, min: number, max: number): number | null {
+  if (v === undefined || !/^\d+$/.test(v)) return null;
+  const n = Number(v);
+  return n >= min && n <= max ? n : null;
+}
+
+// Video staged upload: raw MP4 body streamed to R2, so the Worker never
+// buffers or parses a 15 MB form. The cover follows via /media/video/:id/cover.
+u.post('/media/video', async (c) => {
+  const me = c.get('user');
+  c.executionCtx.waitUntil(sweepPendingMedia(c.env, me.id));
+
+  if ((c.req.header('Content-Type') ?? '').split(';')[0]!.trim() !== 'video/mp4') {
+    throw new HTTPException(415, { message: 'video must be video/mp4' });
+  }
+  const length = intParam(c.req.header('Content-Length'), 1, Number.MAX_SAFE_INTEGER);
+  if (length === null) throw new HTTPException(400, { message: 'Content-Length required' });
+  if (length > MAX_VIDEO_BYTES) throw new HTTPException(413, { message: 'video > 15 MB' });
+  const width = intParam(c.req.query('width'), 1, 4096);
+  const height = intParam(c.req.query('height'), 1, 4096);
+  const durationMs = intParam(c.req.query('duration_ms'), 1, MAX_VIDEO_MS);
+  if (width === null || height === null || durationMs === null) {
+    throw new HTTPException(400, { message: 'width, height and duration_ms required' });
+  }
+  const body = c.req.raw.body;
+  if (!body) throw new HTTPException(400, { message: 'video body required' });
+
+  const mediaId = newId();
+  const videoKey = `posts/${me.id}/${mediaId}.mp4`;
+  await c.env.MEDIA.put(videoKey, body, { httpMetadata: { contentType: 'video/mp4' } });
+
+  await c.env.DB
+    .prepare("INSERT INTO pending_media (id, user_id, image_key, thumb_key, width, height, created_at, kind, duration_ms) VALUES (?, ?, ?, '', ?, ?, ?, 'video', ?)")
+    .bind(mediaId, me.id, videoKey, width, height, now(), durationMs)
+    .run();
+
+  return c.json({ media_id: mediaId });
+});
+
+u.post('/media/video/:id/cover', async (c) => {
+  const me = c.get('user');
+  const mediaId = c.req.param('id');
+  const row = await c.env.DB
+    .prepare("SELECT id FROM pending_media WHERE id = ? AND user_id = ? AND kind = 'video'")
+    .bind(mediaId, me.id)
+    .first<{ id: string }>();
+  if (!row) throw new HTTPException(404, { message: 'pending video not found' });
+
+  const form = await c.req.formData();
+  const thumb = form.get('thumb') as File | string | null;
+  if (!thumb || typeof thumb === 'string') throw new HTTPException(400, { message: 'thumb file required' });
+  if (thumb.size > 1024 * 1024) throw new HTTPException(413, { message: 'thumb > 1 MB' });
+  if (thumb.type !== 'image/webp') throw new HTTPException(415, { message: 'thumb must be image/webp' });
+
+  const thumbKey = `posts/${me.id}/${mediaId}_thumb.webp`;
+  await c.env.MEDIA.put(thumbKey, thumb.stream(), { httpMetadata: { contentType: 'image/webp' } });
+  await c.env.DB.prepare('UPDATE pending_media SET thumb_key = ? WHERE id = ?').bind(thumbKey, mediaId).run();
+  return c.json({ ok: true });
+});
+
 // Assemble a post from photos already uploaded via POST /media. The post is
 // created atomically with all its media in one batch, so a partial upload
 // never yields a half-formed post. Consumed pending_media rows are deleted in
@@ -661,18 +724,24 @@ async function createPostFromPendingMedia(c: Context<App>, me: AppUser): Promise
 
   const placeholders = mediaIds.map(() => '?').join(',');
   const pend = await c.env.DB
-    .prepare(`SELECT id, image_key, thumb_key, width, height FROM pending_media WHERE user_id = ? AND id IN (${placeholders})`)
+    .prepare(`SELECT id, image_key, thumb_key, width, height, kind, duration_ms FROM pending_media WHERE user_id = ? AND id IN (${placeholders})`)
     .bind(me.id, ...mediaIds)
-    .all<{ id: string; image_key: string; thumb_key: string; width: number | null; height: number | null }>();
+    .all<{ id: string; image_key: string; thumb_key: string; width: number | null; height: number | null; kind: string; duration_ms: number | null }>();
   const byId = new Map((pend.results ?? []).map((r) => [r.id, r]));
   for (const id of mediaIds) {
     if (!byId.has(id)) throw new HTTPException(400, { message: `unknown or expired media_id: ${id}` });
   }
+  // A video post holds exactly one video, and the video needs its cover.
+  const videos = [...byId.values()].filter((r) => r.kind === 'video');
+  if (videos.length > 0 && mediaIds.length !== 1) {
+    throw new HTTPException(400, { message: 'a video post holds one video and nothing else' });
+  }
+  if (videos.some((r) => !r.thumb_key)) throw new HTTPException(400, { message: 'video cover missing' });
 
   // Preserve client-sent order as the carousel idx.
   const built = mediaIds.map((id, idx) => {
     const r = byId.get(id)!;
-    return { idx, imageKey: r.image_key, thumbKey: r.thumb_key, width: r.width, height: r.height };
+    return { idx, imageKey: r.image_key, thumbKey: r.thumb_key, width: r.width, height: r.height, kind: r.kind, durationMs: r.duration_ms };
   });
 
   // One post row per audience tenant; sibling rows share the same R2 keys.
@@ -686,26 +755,23 @@ async function createPostFromPendingMedia(c: Context<App>, me: AppUser): Promise
         .bind(pid, me.id, tenantId, caption, ts),
       ...built.map((b) =>
         c.env.DB
-          .prepare('INSERT INTO post_media (post_id, idx, image_key, thumb_key, width, height) VALUES (?, ?, ?, ?, ?, ?)')
-          .bind(pid, b.idx, b.imageKey, b.thumbKey, b.width, b.height),
+          .prepare('INSERT INTO post_media (post_id, idx, image_key, thumb_key, width, height, kind, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+          .bind(pid, b.idx, b.imageKey, b.thumbKey, b.width, b.height, b.kind, b.durationMs),
       ),
     );
   }
   stmts.push(c.env.DB.prepare(`DELETE FROM pending_media WHERE user_id = ? AND id IN (${placeholders})`).bind(me.id, ...mediaIds));
   await c.env.DB.batch(stmts);
 
-  c.executionCtx.waitUntil(fanOutNewPost(c.env, me, postIdByTenant, caption));
+  c.executionCtx.waitUntil(fanOutNewPost(c.env, me, postIdByTenant, caption, videos.length > 0));
 
   // Return the row the client's current feed will show: the active tenant's
   // if it is in the audience, otherwise the first audience tenant's.
   const primaryId = postIdByTenant.get(c.get('activeTenantId')) ?? postIdByTenant.get(tenantIds[0]!)!;
   const sign = await signerFor(c);
-  const media = await Promise.all(built.map(async (b) => ({
-    idx: b.idx,
-    image_url: await sign(b.imageKey),
-    thumb_url: await sign(b.thumbKey),
-    width: b.width,
-    height: b.height,
+  const media = await Promise.all(built.map((b) => signMediaItem(sign, {
+    idx: b.idx, image_key: b.imageKey, thumb_key: b.thumbKey, width: b.width, height: b.height,
+    kind: b.kind, duration_ms: b.durationMs,
   })));
   return c.json({ id: primaryId, created_at: ts, media });
 }
@@ -831,6 +897,7 @@ async function fanOutNewPost(
   author: AppUser,
   postIdByTenant: Map<string, string>, // tenant_id -> that tenant's sibling post row
   caption: string | null,
+  isVideo = false,
 ): Promise<void> {
   // Demo identities (App Review accounts) shouldn't broadcast to the family.
   if (author.ory_id.startsWith('demo:')) {
@@ -936,7 +1003,7 @@ async function fanOutNewPost(
       if (b.broadcast.length > 0) {
         const { sent, invalidTokens } = await sendPush(env, b.broadcast, {
           title: author.display_name,
-          body: snippet ?? 'shared a new photo',
+          body: snippet ?? (isVideo ? 'shared a new video' : 'shared a new photo'),
           data: { post_id: postId, tenant_id: tenantId, type: 'new_post' },
         });
         if (isDebugEnabled(env)) console.log(`push: post broadcast tenant=${tenantId} sent=${sent} invalid=${invalidTokens.length}`);
@@ -1182,7 +1249,7 @@ u.get('/users/:id/posts', async (c) => {
   const rows = await c.env.DB
     .prepare(`
       SELECT p.id, p.created_at,
-             pm.image_key, pm.thumb_key, pm.width, pm.height,
+             pm.image_key, pm.thumb_key, pm.width, pm.height, pm.kind,
              (SELECT COUNT(*) FROM post_media WHERE post_id = p.id) AS media_count
       FROM posts p
       LEFT JOIN post_media pm ON pm.post_id = p.id AND pm.idx = 0
@@ -1454,7 +1521,33 @@ type MediaRow = {
   thumb_key: string;
   width: number | null;
   height: number | null;
+  kind: string;
+  duration_ms: number | null;
 };
+
+// For a video, image_url is the signed cover, so app builds without video
+// support show and share the cover. video_url is the signed MP4.
+async function signMediaItem(
+  sign: (key: string | null) => Promise<string | null>,
+  m: Omit<MediaRow, 'post_id'>,
+) {
+  const isVideo = m.kind === 'video';
+  const [imageUrl, thumbUrl, videoUrl] = await Promise.all([
+    sign(isVideo ? m.thumb_key : m.image_key),
+    sign(m.thumb_key),
+    isVideo ? sign(m.image_key) : Promise.resolve(null),
+  ]);
+  return {
+    idx: m.idx,
+    kind: isVideo ? 'video' : 'image',
+    image_url: imageUrl,
+    thumb_url: thumbUrl,
+    video_url: videoUrl,
+    duration_ms: m.duration_ms ?? null,
+    width: m.width,
+    height: m.height,
+  };
+}
 
 async function fetchMediaForPosts(c: Context<App>, postIds: string[]): Promise<Map<string, MediaRow[]>> {
   const byPost = new Map<string, MediaRow[]>();
@@ -1462,7 +1555,7 @@ async function fetchMediaForPosts(c: Context<App>, postIds: string[]): Promise<M
   const placeholders = postIds.map(() => '?').join(',');
   const rows = await c.env.DB
     .prepare(`
-      SELECT post_id, idx, image_key, thumb_key, width, height
+      SELECT post_id, idx, image_key, thumb_key, width, height, kind, duration_ms
       FROM post_media
       WHERE post_id IN (${placeholders})
       ORDER BY post_id, idx
@@ -1480,13 +1573,7 @@ async function fetchMediaForPosts(c: Context<App>, postIds: string[]): Promise<M
 async function decoratePost(c: Context<App>, row: Record<string, unknown>, media: MediaRow[]) {
   const sign = await signerFor(c);
   const avatarUrl = await sign(row.avatar_key as string | null);
-  const decoratedMedia = await Promise.all(media.map(async (m) => ({
-    idx: m.idx,
-    image_url: await sign(m.image_key),
-    thumb_url: await sign(m.thumb_key),
-    width: m.width,
-    height: m.height,
-  })));
+  const decoratedMedia = await Promise.all(media.map((m) => signMediaItem(sign, m)));
   // Backward-compat for mobile clients shipped before the multi-photo
   // migration: those still read top-level image_url / thumb_url / width /
   // height. Mirror media[0] here so they keep working. Safe to drop once
@@ -1532,12 +1619,14 @@ async function decorateComment(c: Context<App>, row: Record<string, unknown>) {
 
 async function decorateThumb(c: Context<App>, row: Record<string, unknown>) {
   const sign = await signerFor(c);
+  const isVideo = row.kind === 'video';
   const [imageUrl, thumbUrl] = await Promise.all([
-    sign(row.image_key as string | null),
+    sign((isVideo ? row.thumb_key : row.image_key) as string | null),
     sign(row.thumb_key as string | null),
   ]);
   return {
     id: row.id,
+    kind: isVideo ? 'video' : 'image',
     image_url: imageUrl,
     thumb_url: thumbUrl,
     width: row.width,

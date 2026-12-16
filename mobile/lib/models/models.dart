@@ -16,18 +16,35 @@ class Author {
       );
 }
 
-// One photo in a post. A post can hold multiple, indexed 0..N-1.
+// One photo or video in a post. A post can hold multiple photos, indexed
+// 0..N-1, or exactly one video. For a video, imageUrl and thumbUrl are the cover.
 class PostMedia {
   final int idx;
+  final String kind; // 'image' or 'video'
   final String imageUrl;
   final String thumbUrl;
+  final String? videoUrl;
+  final int? durationMs;
   final int? width;
   final int? height;
-  const PostMedia({required this.idx, required this.imageUrl, required this.thumbUrl, this.width, this.height});
+  const PostMedia({
+    required this.idx,
+    this.kind = 'image',
+    required this.imageUrl,
+    required this.thumbUrl,
+    this.videoUrl,
+    this.durationMs,
+    this.width,
+    this.height,
+  });
+  bool get isVideo => kind == 'video' && videoUrl != null;
   factory PostMedia.fromJson(Map<String, dynamic> j) => PostMedia(
         idx: j['idx'] as int,
+        kind: j['kind'] as String? ?? 'image',
         imageUrl: j['image_url'] as String,
         thumbUrl: j['thumb_url'] as String,
+        videoUrl: j['video_url'] as String?,
+        durationMs: j['duration_ms'] as int?,
         width: j['width'] as int?,
         height: j['height'] as int?,
       );
@@ -65,6 +82,7 @@ class Post {
   // Convenience: first photo's URLs / dimensions. Anything that needs the
   // whole carousel should iterate `media` directly.
   PostMedia get firstMedia => media.first;
+  bool get isVideo => media.isNotEmpty && media.first.isVideo;
   String get imageUrl => media.first.imageUrl;
   String get thumbUrl => media.first.thumbUrl;
   int? get width => media.first.width;
@@ -152,6 +170,7 @@ class UserProfile {
 // count so the tile can show a multi-photo badge.
 class PostThumb {
   final String id;
+  final bool isVideo;
   final String imageUrl;
   final String thumbUrl;
   final int? width;
@@ -160,6 +179,7 @@ class PostThumb {
   final int createdAt;
   PostThumb({
     required this.id,
+    this.isVideo = false,
     required this.imageUrl,
     required this.thumbUrl,
     required this.width,
@@ -169,6 +189,7 @@ class PostThumb {
   });
   factory PostThumb.fromJson(Map<String, dynamic> j) => PostThumb(
         id: j['id'] as String,
+        isVideo: j['kind'] == 'video',
         imageUrl: j['image_url'] as String,
         thumbUrl: j['thumb_url'] as String,
         width: j['width'] as int?,

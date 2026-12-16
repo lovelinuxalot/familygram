@@ -10,8 +10,11 @@
 import 'package:dio/dio.dart';
 
 import '../api/api_client.dart';
+import 'video_tools.dart';
 
 String friendlyError(Object? error) {
+  if (error is VideoUploadException) return error.message;
+  if (error is VideoToolsException) return error.message;
   if (error is ApiException) return _apiMessage(error);
   if (error is DioException) return _dioMessage(error);
   return 'Something went wrong. Please try again.';

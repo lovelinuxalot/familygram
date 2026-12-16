@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -17,8 +18,11 @@ import '../state/feed.dart';
 import '../state/tenant.dart';
 import '../util/error_message.dart';
 import '../util/log.dart';
+import '../util/time.dart';
+import '../util/video_tools.dart';
 import '../widgets/mention_field.dart';
 import '../widgets/post_carousel.dart';
+import 'video_trim.dart';
 
 // Two-tier WebP encoding via native platform codecs (flutter_image_compress).
 //   • full (2000 px / q82) — used when sharing or downloading the post.
@@ -66,6 +70,11 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   final _caption = TextEditingController();
   final _picker = ImagePicker();
   final _previewCtrl = PageController();
+  // Video post: one compressed video, or null for a photo post.
+  _PickedVideo? _video;
+  XFile? _retrySource; // picked video whose preparation failed; "Try again" reuses it
+  String? _videoStage;
+  double? _videoProgress;
   // Audience for multi-family users: which tenants the post goes to.
   // Pre-selected to the active family in initState; single-family users
   // never see the chips and this stays a one-element set.
@@ -85,6 +94,9 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
   @override
   void dispose() {
+    if (_processing && _videoStage != null) VideoTools.cancel().ignore();
+    _video?.deleteFiles();
+    if (_retrySource != null) File(_retrySource!.path).delete().ignore();
     _previewCtrl.dispose();
     _caption.dispose();
     super.dispose();
@@ -146,6 +158,96 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     }
   }
 
+  // Library only: the app does not record videos.
+  Future<void> _pickVideo() async {
+    setState(() { _error = null; });
+    try {
+      final x = await _picker.pickVideo(source: ImageSource.gallery);
+      if (x == null) return;
+      await _prepareVideo(x);
+    } catch (e) {
+      if (mounted) setState(() { _processing = false; _error = friendlyError(e); });
+    }
+  }
+
+  // Trim (when over 20 s), compress to H.265 and make the cover. See docs/design/2026-12-16-video-posts.md.
+  Future<void> _prepareVideo(XFile x) async {
+    setState(() { _processing = true; _error = null; _retrySource = null; _videoStage = 'Preparing video…'; _videoProgress = null; });
+    StreamSubscription<double>? sub;
+    CompressedVideo? out;
+    try {
+      final probe = await VideoTools.probe(x.path);
+      var start = 0;
+      var length = probe.durationMs;
+      if (probe.durationMs > kMaxVideoMs + 500) {
+        if (!mounted) {
+          File(x.path).delete().ignore();
+          return;
+        }
+        final trim = await Navigator.of(context).push<VideoTrimResult>(
+          MaterialPageRoute(builder: (_) => VideoTrimScreen(path: x.path, durationMs: probe.durationMs)),
+        );
+        if (trim == null) {
+          File(x.path).delete().ignore();
+          if (mounted) setState(() { _processing = false; _videoStage = null; });
+          return;
+        }
+        start = trim.startMs;
+        length = trim.durationMs;
+      }
+      length = math.min(length, kMaxVideoMs);
+      sub = VideoTools.progress.listen((p) {
+        if (mounted) setState(() => _videoProgress = p);
+      });
+      out = await VideoTools.compress(x.path, startMs: start, durationMs: length);
+      final frame = (await VideoTools.frames(out.path, [0], maxHeight: 1920)).first;
+      final cover = await FlutterImageCompress.compressWithList(
+        frame,
+        minWidth: _kThumbMaxEdge,
+        minHeight: _kThumbMaxEdge,
+        quality: _kThumbQuality,
+        format: CompressFormat.webp,
+        keepExif: false,
+      );
+      flog('video: ${out.width}x${out.height} ${out.durationMs}ms '
+          '${(File(out.path).lengthSync() / 1024 / 1024).toStringAsFixed(2)}MB cover=${(cover.length / 1024).round()}KB');
+      if (!mounted) {
+        File(out.path).delete().ignore();
+        File(x.path).delete().ignore();
+        return;
+      }
+      final done = out;
+      out = null;
+      setState(() {
+        _video = _PickedVideo(source: x, out: done, cover: cover);
+        _processing = false;
+        _videoStage = null;
+      });
+    } catch (e) {
+      if (out != null) File(out.path).delete().ignore();
+      // The user left (dispose cancelled the job): nothing can retry, so drop the source copy.
+      if (!mounted) {
+        File(x.path).delete().ignore();
+        return;
+      }
+      // Keep the picked file so "Try again" does not need a new pick.
+      if (mounted) setState(() { _processing = false; _videoStage = null; _retrySource = x; _error = friendlyError(e); });
+    } finally {
+      await sub?.cancel();
+    }
+  }
+
+  void _startOver() {
+    setState(() {
+      _items.clear();
+      _video?.deleteFiles();
+      _video = null;
+      if (_retrySource != null) File(_retrySource!.path).delete().ignore();
+      _retrySource = null;
+      _error = null;
+    });
+  }
+
   void _removeAt(int index) {
     setState(() { _items.removeAt(index); });
   }
@@ -199,6 +301,14 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   }
 
   String get _submitLabel {
+    final v = _video;
+    if (v != null) {
+      if (_uploading) {
+        final p = _videoProgress;
+        return p != null && p < 1 ? 'Uploading video ${(p * 100).round()}%…' : 'Finishing…';
+      }
+      return v.mediaId != null ? 'Retry' : 'Share';
+    }
     if (_uploading) {
       return _uploadingIndex != null
           ? 'Uploading ${_uploadingIndex! + 1} of ${_items.length}…'
@@ -209,7 +319,59 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     return (uploaded > 0 && uploaded < _items.length) ? 'Retry' : 'Share';
   }
 
+  // Three resumable steps: video, cover, post. Retry runs only the steps that did not complete.
+  Future<void> _submitVideo(_PickedVideo v) async {
+    setState(() { _uploading = true; _error = null; _videoProgress = null; });
+    final api = ref.read(apiClientProvider);
+    try {
+      final out = v.out;
+      v.mediaId ??= await api.uploadVideo(
+        File(out.path),
+        width: out.width,
+        height: out.height,
+        durationMs: out.durationMs,
+        onProgress: (sent, total) {
+          if (mounted && total > 0) setState(() => _videoProgress = sent / total);
+        },
+      );
+      if (!v.coverDone) {
+        await api.uploadVideoCover(v.mediaId!, v.cover);
+        v.coverDone = true;
+      }
+      final post = await api.createPost(
+        mediaIds: [v.mediaId!],
+        caption: _caption.text.trim(),
+        tenantIds: _selectedTenants.isEmpty ? null : _selectedTenants.toList(),
+      );
+      v.deleteFiles();
+      _video = null;
+      _onPosted(post);
+    } catch (e) {
+      if (mounted) setState(() => _error = friendlyError(e));
+    } finally {
+      if (mounted) setState(() { _uploading = false; _videoProgress = null; });
+    }
+  }
+
+  void _onPosted(Post post) {
+    // Only prepend when the post is in the feed the user is looking at.
+    final active = ref.read(activeTenantProvider);
+    if (_selectedTenants.isEmpty || active == null || _selectedTenants.contains(active)) {
+      ref.read(feedProvider.notifier).prepend(post);
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(_selectedTenants.length > 1 ? 'Shared with both families.' : 'Shared with the family.'),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+    context.go('/');
+  }
+
   Future<void> _submit() async {
+    final v = _video;
+    if (v != null) return _submitVideo(v);
     if (_items.isEmpty) return;
     setState(() { _uploading = true; _error = null; });
     final api = ref.read(apiClientProvider);
@@ -250,19 +412,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         caption: _caption.text.trim(),
         tenantIds: _selectedTenants.isEmpty ? null : _selectedTenants.toList(),
       );
-      // Only prepend when the post is in the feed the user is looking at.
-      final active = ref.read(activeTenantProvider);
-      if (_selectedTenants.isEmpty || active == null || _selectedTenants.contains(active)) {
-        ref.read(feedProvider.notifier).prepend(post);
-      }
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(_selectedTenants.length > 1 ? 'Shared with both families.' : 'Shared with the family.'),
-          duration: const Duration(seconds: 2),
-        ),
-      );
-      context.go('/');
+      _onPosted(post);
     } catch (e) {
       setState(() => _error = friendlyError(e));
     } finally {
@@ -281,7 +431,22 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                if (_items.isEmpty && !_processing) _pickerButtons(),
+                if (_items.isEmpty && _video == null && !_processing) ...[
+                  if (_retrySource != null) ...[
+                    if (_error != null)
+                      Padding(padding: const EdgeInsets.only(top: 16), child: Text(_error!, style: const TextStyle(color: Colors.red))),
+                    const SizedBox(height: 8),
+                    FilledButton.icon(
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Try again'),
+                      onPressed: () => _prepareVideo(_retrySource!),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton(onPressed: _startOver, child: const Text('Start over')),
+                  ] else
+                    _pickerButtons(),
+                ],
+                if (_video != null) _videoPreview(),
                 if (_items.isNotEmpty) ...[
                   _carouselPreview(),
                   const SizedBox(height: 8),
@@ -300,6 +465,8 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                         ),
                       ),
                     ]),
+                ],
+                if (_items.isNotEmpty || _video != null) ...[
                   const SizedBox(height: 12),
                   MentionTextField(
                     controller: _caption,
@@ -344,14 +511,20 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                   ),
                   const SizedBox(height: 8),
                   OutlinedButton(
-                    onPressed: _uploading || _processing ? null : () => setState(() { _items.clear(); }),
+                    onPressed: _uploading || _processing ? null : _startOver,
                     child: const Text('Start over'),
                   ),
                 ],
                 if (_processing)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 24),
-                    child: Center(child: CircularProgressIndicator()),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 24),
+                    child: _videoStage == null
+                        ? const Center(child: CircularProgressIndicator())
+                        : Column(children: [
+                            LinearProgressIndicator(value: _videoProgress),
+                            const SizedBox(height: 8),
+                            Text(_videoStage!),
+                          ]),
                   ),
               ],
             ),
@@ -375,7 +548,41 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         label: Text(_maxMedia > 1 ? 'Choose up to $_maxMedia from library' : 'Choose from library'),
         onPressed: _pickFromLibrary,
       ),
+      const SizedBox(height: 24),
+      OutlinedButton.icon(
+        icon: const Icon(Icons.video_library),
+        label: const Text('Choose video'),
+        onPressed: _pickVideo,
+      ),
+      const SizedBox(height: 8),
+      Text('Videos: up to 20 seconds, one video per post.',
+          style: TextStyle(color: Colors.grey.shade600, fontSize: 12), textAlign: TextAlign.center),
     ]);
+  }
+
+  Widget _videoPreview() {
+    final v = _video!;
+    final ar = paneAspectRatio([v.out.height > 0 ? v.out.width / v.out.height : 1.0]);
+    return AspectRatio(
+      aspectRatio: ar,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: Stack(fit: StackFit.expand, children: [
+          ColoredBox(color: Colors.black, child: Image.memory(v.cover, fit: BoxFit.contain)),
+          const Center(child: Icon(Icons.play_circle_fill, size: 56, color: Colors.white70)),
+          Positioned(
+            right: 8, bottom: 8,
+            child: DecoratedBox(
+              decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(12)),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Text(formatClipDuration(v.out.durationMs), style: const TextStyle(color: Colors.white, fontSize: 12)),
+              ),
+            ),
+          ),
+        ]),
+      ),
+    );
   }
 
   Widget _carouselPreview() {
@@ -471,6 +678,22 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     ]);
   }
 
+}
+
+class _PickedVideo {
+  final XFile source;
+  final CompressedVideo out;
+  final Uint8List cover;
+  // Resume state for Retry.
+  String? mediaId;
+  bool coverDone = false;
+  _PickedVideo({required this.source, required this.out, required this.cover});
+
+  // The picker's copy of the source can be hundreds of MB.
+  void deleteFiles() {
+    File(out.path).delete().ignore();
+    File(source.path).delete().ignore();
+  }
 }
 
 class _PickedItem {

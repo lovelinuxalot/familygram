@@ -14,6 +14,10 @@ import UserNotifications
     // which can race the system's didRegisterForRemoteNotificationsWithDeviceToken
     // callback — Firebase then never sees the token and getAPNSToken() returns nil.
     GeneratedPluginRegistrant.register(with: self)
+    // Video tools channel. Use the registrar: with scenes, AppDelegate.window is nil here.
+    if let registrar = self.registrar(forPlugin: "VideoTools") {
+      VideoTools.register(with: registrar.messenger())
+    }
 
     // Belt-and-braces: if permission was previously granted, force a fresh
     // remote-notification registration this launch. Firebase usually does

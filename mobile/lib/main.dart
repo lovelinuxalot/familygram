@@ -1,8 +1,11 @@
+import 'dart:io';
+
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:screen_protector/screen_protector.dart';
 
 import 'api/api_client.dart';
 import 'models/models.dart';
@@ -106,6 +109,7 @@ class _FamilygramAppState extends ConsumerState<FamilygramApp> with WidgetsBindi
       ],
     );
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      _blockScreenCapture();
       // Make the router reachable from push tap handlers before bootstrap, so
       // a cold-start notification can still deep-link the moment auth resolves.
       ref.read(routerProvider.notifier).state = _router;
@@ -114,11 +118,24 @@ class _FamilygramAppState extends ConsumerState<FamilygramApp> with WidgetsBindi
     });
   }
 
+  // iOS only; Android sets FLAG_SECURE natively. Relies on undocumented iOS internals that an
+  // iOS update can break: test on a real iPhone (docs/design/2026-12-16-screenshot-block.md).
+  Future<void> _blockScreenCapture() async {
+    if (!Platform.isIOS) return;
+    try {
+      // Also blanks screen recordings: the secure layer hides content from both.
+      await ScreenProtector.preventScreenshotOn();
+    } catch (e) {
+      flog.flog('screen_protector: $e');
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
       _backgroundedAt = DateTime.now();
     } else if (state == AppLifecycleState.resumed) {
+      _blockScreenCapture();
       final since = _backgroundedAt;
       _backgroundedAt = null;
       if (since != null && DateTime.now().difference(since) >= _relockAfter) {

@@ -8,7 +8,7 @@
 
     <application
         android:label="Familygram"
-        android:name="${applicationName}"
+        android:name=".FamilygramApplication"
         android:icon="@mipmap/launcher_icon">
 
         <activity

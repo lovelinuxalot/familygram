@@ -6,6 +6,19 @@ Update with `make release-note` (opens this file in `$EDITOR`) or `make release-
 
 ---
 
+## v1.7.0 — 2026-12-16
+
+### Added
+- feat: let admins delete a family from the admin panel
+- feat: post short videos, trimmed and compressed to H.265 on the phone
+- feat: block screenshots on iOS and on every Android screen
+- feat: crop photos on the New post screen before sharing
+
+### Fixed
+- fix: show feed photos in full instead of cropping them
+
+---
+
 ## v1.6.0 — 2026-09-21
 
 ### Added

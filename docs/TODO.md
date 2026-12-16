@@ -1,9 +1,8 @@
 # To do
 
-- [ ] Crop photos on the New post screen before sharing. No crop after posting. Spec: `docs/design/2026-12-16-upload-crop.md`.
-- [ ] Block screenshots and screen recording on iOS and on every Android activity. Spec: `docs/design/2026-12-16-screenshot-block.md`.
-- [x] Crop and screenshot block: tested on a real iPhone on 2026-12-16. Not committed yet.
-- [ ] Video posts (max 20 s). Needs its own spec. Decisions (2026-12-16):
+- [x] Crop photos on the New post screen before sharing (`d1384a8`). Spec: `docs/design/2026-12-16-upload-crop.md`. Tested on iPhone.
+- [x] Block screenshots and screen recording on iOS and on every Android activity (`18d9e42`). Spec: `docs/design/2026-12-16-screenshot-block.md`. Tested on iPhone; Android device test open.
+- [x] Video posts (max 20 s): committed `85562dd`, tested on iPhone. Android device test still open. Decisions (2026-12-16):
   - One video per post, no photos in the same post.
   - Feed: cover image with a play icon. Tap to play.
   - Over 20 s: trim screen in the app. No spatial crop; the feed shows the full video with bars.
@@ -13,3 +12,5 @@
   - Save width and height after the video rotation flag.
   - Must play on current Samsung Galaxy phones and on iPhones. Test both upload directions.
   - First spec task: find a package that makes H.265 with bitrate and frame-rate control on iOS and Android, and that can trim.
+- [x] Delete a family from the admin panel. Spec: `docs/design/2026-12-16-delete-family.md`. Phone test still open.
+- [ ] Release 1.7.0 with crop, screenshot block, video and family delete.

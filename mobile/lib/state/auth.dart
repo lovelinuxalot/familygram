@@ -41,7 +41,15 @@ class AuthState {
 
 class AuthController extends StateNotifier<AuthState> {
   final Ref _ref;
-  AuthController(this._ref) : super(const AuthState());
+  AuthController(this._ref) : super(const AuthState()) {
+    _ref.read(apiClientProvider).onTenantRevoked = _onTenantRevoked;
+  }
+
+  // The selected family is gone (deleted, or the user was removed): drop it and reload /me.
+  Future<void> _onTenantRevoked() async {
+    await _ref.read(activeTenantProvider.notifier).clear();
+    await refreshMe();
+  }
 
   Future<void> bootstrap() async {
     final storage = _ref.read(secureStorageProvider);

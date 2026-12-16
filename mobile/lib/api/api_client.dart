@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:dio/dio.dart';
@@ -69,12 +70,32 @@ class ApiClient {
           sendTimeout: const Duration(seconds: 60),
           receiveTimeout: const Duration(seconds: 30),
         )) {
-    _dio.interceptors.add(InterceptorsWrapper(onRequest: (opts, h) {
-      if (_token != null) opts.headers['Authorization'] = 'Bearer $_token';
-      if (_activeTenantId != null) opts.headers['X-Tenant-Id'] = _activeTenantId;
-      h.next(opts);
-    }));
+    _dio.interceptors.add(InterceptorsWrapper(
+      onRequest: (opts, h) {
+        if (_token != null) opts.headers['Authorization'] = 'Bearer $_token';
+        if (_activeTenantId != null) opts.headers['X-Tenant-Id'] = _activeTenantId;
+        h.next(opts);
+      },
+      // A 403 reaches onResponse (validateStatus accepts < 500). Act only for the
+      // current family, so parallel or late 403s from an older family do nothing.
+      onResponse: (r, h) {
+        final data = r.data;
+        if (r.statusCode == 403 &&
+            data is Map &&
+            data['error'] == 'not_a_member' &&
+            _activeTenantId != null &&
+            r.requestOptions.headers['X-Tenant-Id'] == _activeTenantId) {
+          _activeTenantId = null;
+          final cb = onTenantRevoked;
+          if (cb != null) unawaited(cb());
+        }
+        h.next(r);
+      },
+    ));
   }
+
+  // Called when the server says the user left the selected family (deleted, or removed).
+  Future<void> Function()? onTenantRevoked;
 
   void setToken(String? t) => _token = t;
 
@@ -168,6 +189,11 @@ class ApiClient {
     final r = await _dio.post('/admin/tenants', data: {'name': name});
     _ensureOk(r);
     return AdminTenant.fromJson(r.data as Map<String, dynamic>);
+  }
+
+  Future<void> adminDeleteTenant(String tenantId) async {
+    final r = await _dio.delete('/admin/tenants/$tenantId');
+    _ensureOk(r);
   }
 
   Future<void> adminRenameTenant(String tenantId, String name) async {

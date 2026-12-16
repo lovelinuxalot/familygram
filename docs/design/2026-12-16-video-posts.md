@@ -4,7 +4,7 @@ Status: draft, 2026-12-16. Package check done. Spec review rounds 1 and 2 done.
 
 ## Goal
 
-A family member can post one short video (20 s maximum). The family can watch it in the app. The video ships in the same release as the crop and screenshot-block changes (commits `16ed429`, `713763b`, `7b7d6b3`).
+A family member can post one short video (20 s maximum). The family can watch it in the app. The video ships in the same release as the crop and screenshot-block changes (commits `f444349`, `d1384a8`, `18d9e42`).
 
 ## Decisions (owner, 2026-12-16)
 

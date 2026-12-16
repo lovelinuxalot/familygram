@@ -443,7 +443,8 @@ u.get('/admin/tenants', requireAdmin, async (c) => {
   const rows = await c.env.DB
     .prepare(`
       SELECT t.id, t.name, t.created_at,
-             (SELECT COUNT(*) FROM tenant_members tm WHERE tm.tenant_id = t.id) AS member_count
+             (SELECT COUNT(*) FROM tenant_members tm WHERE tm.tenant_id = t.id) AS member_count,
+             (SELECT COUNT(*) FROM posts p WHERE p.tenant_id = t.id) AS post_count
       FROM tenants t
       ORDER BY t.created_at ASC
     `)
@@ -477,6 +478,70 @@ u.patch('/admin/tenants/:id', requireAdmin, async (c) => {
   const res = await c.env.DB.prepare('UPDATE tenants SET name = ? WHERE id = ?').bind(name.slice(0, 60), id).run();
   if (!res.meta.changes) throw new HTTPException(404, { message: 'family not found' });
   return c.json({ ok: true });
+});
+
+// Deletes a family with its posts, invites and memberships.
+// See docs/design/2026-12-16-delete-family.md.
+u.delete('/admin/tenants/:id', requireAdmin, async (c) => {
+  const id = c.req.param('id');
+  if (id === DEFAULT_TENANT_ID || id === DEMO_TENANT_ID) {
+    throw new HTTPException(400, { message: 'this family cannot be deleted' });
+  }
+  const tenant = await c.env.DB.prepare('SELECT id FROM tenants WHERE id = ?').bind(id).first();
+  if (!tenant) throw new HTTPException(404, { message: 'family not found' });
+
+  // Refuse to leave anyone with no family; the admin moves them first.
+  const sole = await c.env.DB
+    .prepare(`
+      SELECT u.display_name FROM tenant_members tm JOIN users u ON u.id = tm.user_id
+      WHERE tm.tenant_id = ?1
+        AND NOT EXISTS (SELECT 1 FROM tenant_members o WHERE o.user_id = tm.user_id AND o.tenant_id != ?1)
+      ORDER BY u.display_name
+    `)
+    .bind(id)
+    .all<{ display_name: string }>();
+  const names = (sole.results ?? []).map((r) => r.display_name);
+  if (names.length > 0) {
+    return c.json({
+      error: 'family_has_sole_members',
+      message: `Move ${names.join(', ')} to another family first.`,
+      members: names,
+    }, 409);
+  }
+
+  // R2 keys only this family uses. Two bound parameters (D1 allows 100 per query);
+  // a key is never re-referenced later, so this is safe to read before the delete.
+  const orphans = await c.env.DB
+    .prepare(`
+      SELECT image_key AS k FROM post_media WHERE post_id IN (SELECT id FROM posts WHERE tenant_id = ?1)
+      UNION
+      SELECT thumb_key FROM post_media WHERE post_id IN (SELECT id FROM posts WHERE tenant_id = ?1)
+      EXCEPT
+      SELECT image_key FROM post_media WHERE post_id IN (SELECT id FROM posts WHERE tenant_id IS NOT ?1)
+      EXCEPT
+      SELECT thumb_key FROM post_media WHERE post_id IN (SELECT id FROM posts WHERE tenant_id IS NOT ?1)
+    `)
+    .bind(id)
+    .all<{ k: string }>();
+  const keys = (orphans.results ?? []).map((r) => r.k).filter(Boolean);
+  const postCount = await c.env.DB.prepare('SELECT COUNT(*) AS n FROM posts WHERE tenant_id = ?').bind(id).first<{ n: number }>();
+
+  // Order matters: everything that references tenants(id) goes before the tenant row.
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM posts WHERE tenant_id = ?').bind(id), // cascades post_media, likes, comments
+    c.env.DB.prepare('DELETE FROM allowlist WHERE tenant_id = ?').bind(id),
+    c.env.DB.prepare('UPDATE device_tokens SET last_tenant_id = NULL WHERE last_tenant_id = ?').bind(id),
+    c.env.DB.prepare('DELETE FROM tenant_members WHERE tenant_id = ?').bind(id),
+    c.env.DB.prepare('DELETE FROM tenants WHERE id = ?').bind(id),
+  ]);
+
+  c.executionCtx.waitUntil((async () => {
+    for (let i = 0; i < keys.length; i += 1000) {
+      const chunk = keys.slice(i, i + 1000);
+      await c.env.MEDIA.delete(chunk).catch((e) => console.error('delete family: R2 delete failed', id, chunk.length, e));
+    }
+  })());
+  return c.json({ ok: true, deleted_posts: Number(postCount?.n ?? 0) });
 });
 
 u.get('/admin/tenants/:id/members', requireAdmin, async (c) => {

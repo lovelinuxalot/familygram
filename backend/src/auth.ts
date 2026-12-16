@@ -172,7 +172,8 @@ export const requireUser: MiddlewareHandler<{ Bindings: Env; Variables: Variable
   let activeTenantId = memberships[0]!.tenant_id;
   if (requested) {
     if (!memberships.some((m) => m.tenant_id === requested)) {
-      throw new HTTPException(403, { message: 'not a member of this family' });
+      // JSON with a code, so the app can drop the stale family and reload /me.
+      return c.json({ error: 'not_a_member', message: 'not a member of this family' }, 403);
     }
     activeTenantId = requested;
   }

@@ -85,6 +85,13 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
 
   List<TenantMembership> get _tenants => ref.read(authProvider).me?.tenants ?? const [];
 
+  // Drop families the user left since the screen opened (for example a deleted family).
+  List<String>? _audience() {
+    final ids = _tenants.map((t) => t.id).toSet();
+    _selectedTenants.retainWhere(ids.contains);
+    return _selectedTenants.isEmpty ? null : _selectedTenants.toList();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -341,7 +348,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       final post = await api.createPost(
         mediaIds: [v.mediaId!],
         caption: _caption.text.trim(),
-        tenantIds: _selectedTenants.isEmpty ? null : _selectedTenants.toList(),
+        tenantIds: _audience(),
       );
       v.deleteFiles();
       _video = null;
@@ -370,6 +377,11 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
   }
 
   Future<void> _submit() async {
+    // A chosen family was deleted while the screen was open: do not post somewhere else without a word.
+    if (_selectedTenants.isNotEmpty && _audience() == null) {
+      setState(() => _error = 'The family you chose was deleted. Choose a family and tap Share again.');
+      return;
+    }
     final v = _video;
     if (v != null) return _submitVideo(v);
     if (_items.isEmpty) return;
@@ -410,7 +422,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       final post = await api.createPost(
         mediaIds: [for (final it in _items) it.mediaId!],
         caption: _caption.text.trim(),
-        tenantIds: _selectedTenants.isEmpty ? null : _selectedTenants.toList(),
+        tenantIds: _audience(),
       );
       _onPosted(post);
     } catch (e) {

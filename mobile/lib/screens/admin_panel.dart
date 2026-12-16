@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import '../models/models.dart';
 import '../state/auth.dart';
+import '../state/tenant.dart';
 import '../util/error_message.dart';
 import '../widgets/user_avatar.dart';
 
@@ -348,6 +349,43 @@ class _FamiliesTabState extends ConsumerState<_FamiliesTab> {
     }
   }
 
+  Future<void> _delete(AdminTenant t) async {
+    final n = t.postCount;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Delete ${t.name}?'),
+        content: Text(
+          'This deletes its $n post${n == 1 ? "" : "s"} with their photos and videos, comments and likes, '
+          'and its open invites. Members stay in their other families. This cannot be undone.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Theme.of(ctx).colorScheme.error),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await ref.read(apiClientProvider).adminDeleteTenant(t.id);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not delete family: ${friendlyError(e)}')));
+      return;
+    }
+    if (!mounted) return;
+    // Leave the deleted family first, or the next request sends it and gets a 403.
+    if (ref.read(activeTenantProvider) == t.id) await ref.read(activeTenantProvider.notifier).clear();
+    await ref.read(authProvider.notifier).refreshMe();
+    await _load();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${t.name} deleted.')));
+  }
+
   void _openMembers(AdminTenant t) {
     showModalBottomSheet<void>(
       context: context,
@@ -398,7 +436,12 @@ class _FamiliesTabState extends ConsumerState<_FamiliesTab> {
                 leading: const Icon(Icons.home_outlined),
                 title: Text(t.name),
                 subtitle: Text('${t.memberCount} member${t.memberCount == 1 ? "" : "s"}'),
-                trailing: IconButton(icon: const Icon(Icons.edit_outlined), onPressed: () => _rename(t)),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  IconButton(icon: const Icon(Icons.edit_outlined), tooltip: 'Rename', onPressed: () => _rename(t)),
+                  // Must match DEFAULT_TENANT_ID / DEMO_TENANT_ID in backend/src/types.ts (the server refuses them too).
+                  if (t.id != 'default' && t.id != 'demo')
+                    IconButton(icon: const Icon(Icons.delete_outline), tooltip: 'Delete family', onPressed: () => _delete(t)),
+                ]),
                 onTap: () => _openMembers(t),
               );
             },

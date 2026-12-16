@@ -240,12 +240,14 @@ class AdminTenant {
   final String name;
   final int createdAt;
   final int memberCount;
-  AdminTenant({required this.id, required this.name, required this.createdAt, required this.memberCount});
+  final int postCount;
+  AdminTenant({required this.id, required this.name, required this.createdAt, required this.memberCount, this.postCount = 0});
   factory AdminTenant.fromJson(Map<String, dynamic> j) => AdminTenant(
         id: j['id'] as String,
         name: j['name'] as String,
         createdAt: j['created_at'] as int,
         memberCount: j['member_count'] as int? ?? 0,
+        postCount: j['post_count'] as int? ?? 0,
       );
 }
 

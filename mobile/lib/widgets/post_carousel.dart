@@ -4,6 +4,11 @@ import 'package:go_router/go_router.dart';
 import '../models/models.dart';
 import 'feed_image.dart';
 
+// Tallest photo sets the pane ratio (clamped 3:4..1.91:1), so mixed portrait/landscape posts all fit.
+// Shared with the upload preview so it matches the feed.
+double paneAspectRatio(Iterable<double> ratios) =>
+    ratios.isEmpty ? 1.0 : ratios.reduce((a, b) => a < b ? a : b).clamp(0.75, 1.91);
+
 // Renders a post's photo(s). When there's just one, it behaves identically
 // to the previous single-image tile. When there's more than one, it shows a
 // horizontal PageView with a dots indicator below; tapping any page opens
@@ -36,11 +41,8 @@ class _PostCarouselState extends State<PostCarousel> {
     final media = post.media;
     if (media.isEmpty) return const SizedBox.shrink();
 
-    // First photo sets the aspect ratio of the pane; the rest are letter-boxed.
-    final first = media.first;
-    final ar = (first.height != null && first.width != null && first.height! > 0)
-        ? first.width! / first.height!
-        : 1.0;
+    final ar = paneAspectRatio(media.map(
+        (m) => (m.width != null && m.height != null && m.height! > 0) ? m.width! / m.height! : 1.0));
 
     final fullUrls = media.map((m) => m.imageUrl).toList(growable: false);
     final fullKeys = media.map<String?>((m) => 'full:${post.id}:${m.idx}').toList(growable: false);
@@ -49,7 +51,8 @@ class _PostCarouselState extends State<PostCarousel> {
       final m = media[i];
       final url = widget.useThumb ? m.thumbUrl : m.imageUrl;
       final cacheKey = widget.useThumb ? 'thumb:${post.id}:${m.idx}' : 'full:${post.id}:${m.idx}';
-      final img = MediaImage(url: url, cacheKey: cacheKey, fit: BoxFit.cover);
+      // contain, not cover: show the whole photo centred, letter-boxed like the upload preview.
+      final img = ColoredBox(color: Colors.black, child: MediaImage(url: url, cacheKey: cacheKey, fit: BoxFit.contain));
       final wrapped = (widget.heroForFirst && i == 0)
           ? Hero(tag: 'image-${post.id}', child: img)
           : img;

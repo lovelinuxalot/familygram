@@ -178,7 +178,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
     }
   }
 
-  // Trim (when over 20 s), compress to H.265 and make the cover. See docs/design/2026-12-16-video-posts.md.
+  // Trim (when over 30 s), compress to H.265 and make the cover. See docs/design/2026-12-16-video-posts.md.
   Future<void> _prepareVideo(XFile x) async {
     setState(() { _processing = true; _error = null; _retrySource = null; _videoStage = 'Preparing video…'; _videoProgress = null; });
     StreamSubscription<double>? sub;
@@ -578,7 +578,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         onPressed: _pickVideo,
       ),
       const SizedBox(height: 8),
-      Text('Videos: up to 20 seconds, one video per post.',
+      Text('Videos: up to 30 seconds, one video per post.',
           style: TextStyle(color: Colors.grey.shade600, fontSize: 12), textAlign: TextAlign.center),
     ]);
   }

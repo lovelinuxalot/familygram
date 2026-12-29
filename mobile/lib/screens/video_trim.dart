@@ -8,7 +8,7 @@ import '../util/error_message.dart';
 import '../util/time.dart';
 import '../util/video_tools.dart';
 
-const kMaxVideoMs = 20000;
+const kMaxVideoMs = 30000;
 
 class VideoTrimResult {
   final int startMs;
@@ -16,7 +16,7 @@ class VideoTrimResult {
   const VideoTrimResult(this.startMs, this.durationMs);
 }
 
-// Pick a part of 20 s or less from a longer video. Returns a VideoTrimResult,
+// Pick a part of 30 s or less from a longer video. Returns a VideoTrimResult,
 // or null when the user goes back. See docs/design/2026-12-16-video-posts.md §7.
 class VideoTrimScreen extends StatefulWidget {
   final String path;
@@ -75,7 +75,7 @@ class _VideoTrimScreenState extends State<VideoTrimScreen> {
   Widget build(BuildContext context) {
     final endMs = _startMs + _windowMs;
     return Scaffold(
-      appBar: AppBar(title: const Text('Choose 20 seconds')),
+      appBar: AppBar(title: const Text('Choose 30 seconds')),
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -107,7 +107,7 @@ class _VideoTrimScreenState extends State<VideoTrimScreen> {
     );
   }
 
-  // Frame strip with a draggable window of 20 s.
+  // Frame strip with a draggable window of 30 s.
   Widget _strip(double width) {
     final total = widget.durationMs.toDouble();
     final windowWidth = width * _windowMs / total;

@@ -61,7 +61,7 @@ final class VideoTools: NSObject, FlutterStreamHandler {
       work.async { self.reply(result) { try self.frames(url, times, maxHeight) } }
     case "compress":
       let startMs = (args["startMs"] as? NSNumber)?.int64Value ?? 0
-      let durationMs = (args["durationMs"] as? NSNumber)?.int64Value ?? 20_000
+      let durationMs = (args["durationMs"] as? NSNumber)?.int64Value ?? 30_000
       work.async { self.compress(url, startMs, durationMs, result) }
     default:
       result(FlutterMethodNotImplemented)
@@ -190,7 +190,9 @@ final class VideoTools: NSObject, FlutterStreamHandler {
         AVVideoWidthKey: outW,
         AVVideoHeightKey: outH,
         AVVideoCompressionPropertiesKey: [
-          AVVideoAverageBitRateKey: 4_000_000,
+          AVVideoAverageBitRateKey: 6_000_000,
+          AVVideoMaxKeyFrameIntervalDurationKey: 2,
+          AVVideoMaxKeyFrameIntervalKey: 60,
           AVVideoExpectedSourceFrameRateKey: 30,
           AVVideoProfileLevelKey: kVTProfileLevel_HEVC_Main_AutoLevel as String,
         ],

@@ -2,6 +2,8 @@
 
 Status: draft, 2026-12-16. Package check done. Spec review rounds 1 and 2 done.
 
+The limits changed on 2026-12-29 (30 s, 6 Mbit/s, keyframe every 2 s, 32 MB). See `2026-12-29-video-quality.md`. This doc keeps the first design.
+
 ## Goal
 
 A family member can post one short video (20 s maximum). The family can watch it in the app. The video ships in the same release as the crop and screenshot-block changes (commits `f444349`, `d1384a8`, `18d9e42`).

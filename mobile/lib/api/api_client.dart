@@ -410,7 +410,7 @@ class ApiClient {
     throw lastError;
   }
 
-  static const maxVideoBytes = 15 * 1024 * 1024;
+  static const maxVideoBytes = 32 * 1024 * 1024;
 
   // Stream one compressed MP4 to POST /media/video. No automatic retry: the
   // upload screen offers Retry and resumes from the step that failed.

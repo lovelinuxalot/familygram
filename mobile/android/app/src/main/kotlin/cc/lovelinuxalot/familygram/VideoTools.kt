@@ -74,7 +74,7 @@ class VideoTools(private val context: Context, messenger: BinaryMessenger) :
             "compress" -> compress(
                 path,
                 (call.argument<Number>("startMs") ?: 0).toLong(),
-                (call.argument<Number>("durationMs") ?: 20_000).toLong(),
+                (call.argument<Number>("durationMs") ?: 30_000).toLong(),
                 result,
             )
             else -> result.notImplemented()
@@ -203,7 +203,7 @@ class VideoTools(private val context: Context, messenger: BinaryMessenger) :
 
         // No fallback: a phone without an H.265 encoder fails early instead of after a full H.264 encode.
         val encoders = DefaultEncoderFactory.Builder(context)
-            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(4_000_000).build())
+            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(6_000_000).setiFrameIntervalSeconds(2f).build())
             .setEnableFallback(false)
             .build()
         val t = Transformer.Builder(context)

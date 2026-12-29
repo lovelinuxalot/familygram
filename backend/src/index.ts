@@ -697,8 +697,8 @@ u.post('/media', async (c) => {
   return c.json({ media_id: mediaId });
 });
 
-const MAX_VIDEO_BYTES = 15 * 1024 * 1024;
-const MAX_VIDEO_MS = 21_000;
+const MAX_VIDEO_BYTES = 32 * 1024 * 1024;
+const MAX_VIDEO_MS = 31_000;
 
 function intParam(v: string | undefined, min: number, max: number): number | null {
   if (v === undefined || !/^\d+$/.test(v)) return null;
@@ -707,7 +707,7 @@ function intParam(v: string | undefined, min: number, max: number): number | nul
 }
 
 // Video staged upload: raw MP4 body streamed to R2, so the Worker never
-// buffers or parses a 15 MB form. The cover follows via /media/video/:id/cover.
+// buffers or parses a 32 MB form. The cover follows via /media/video/:id/cover.
 u.post('/media/video', async (c) => {
   const me = c.get('user');
   c.executionCtx.waitUntil(sweepPendingMedia(c.env, me.id));
@@ -717,7 +717,7 @@ u.post('/media/video', async (c) => {
   }
   const length = intParam(c.req.header('Content-Length'), 1, Number.MAX_SAFE_INTEGER);
   if (length === null) throw new HTTPException(400, { message: 'Content-Length required' });
-  if (length > MAX_VIDEO_BYTES) throw new HTTPException(413, { message: 'video > 15 MB' });
+  if (length > MAX_VIDEO_BYTES) throw new HTTPException(413, { message: 'video > 32 MB' });
   const width = intParam(c.req.query('width'), 1, 4096);
   const height = intParam(c.req.query('height'), 1, 4096);
   const durationMs = intParam(c.req.query('duration_ms'), 1, MAX_VIDEO_MS);

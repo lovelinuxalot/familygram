@@ -171,7 +171,7 @@ Migrations live in `backend/migrations/`. Run them with `make worker-migrate` (l
 ## Storage layout in R2
 
 - `posts/<user_id>/<media_id>.<ext>` / `posts/<user_id>/<media_id>_thumb.<ext>` — staged-upload flow: full image (2000 px max edge, WebP q82) and display tier (1200 px, WebP q80). Keys are minted per *upload*, not per post — a "post to both families" pair of sibling posts points at the same objects. Older posts use the legacy `posts/<user_id>/<post_id>_<idx>.<ext>` or `posts/<user_id>/<post_id>.jpg` shapes; any key is fine, we read whatever `post_media.image_key` says.
-- `posts/<user_id>/<media_id>.mp4` / `posts/<user_id>/<media_id>_thumb.webp` — video post: H.265 MP4 (1080p max, 30 fps max, about 4 Mbit/s, 20 s max, 15 MB max), compressed on the phone, streamed raw to `POST /media/video`; the cover comes through `POST /media/video/:id/cover`. See `docs/design/2026-12-16-video-posts.md`.
+- `posts/<user_id>/<media_id>.mp4` / `posts/<user_id>/<media_id>_thumb.webp` — video post: H.265 MP4 (1080p max, 30 fps max, about 6 Mbit/s, keyframe every 2 s, 30 s max, 32 MB max), compressed on the phone, streamed raw to `POST /media/video`; the cover comes through `POST /media/video/:id/cover`. See `docs/design/2026-12-16-video-posts.md` and `docs/design/2026-12-29-video-quality.md`.
 - `avatars/<user_id>/<version>.jpg`             — square 256 px avatar; version suffix busts client caches across uploads.
 
 `<idx>` is 0-based and matches the `POST_MEDIA.idx` column, so the carousel order in the UI follows the order on disk.
@@ -200,4 +200,4 @@ Client side, `cached_network_image` is configured with a stable `cacheKey` (the 
 - **Feed dedup for dual-tenant viewers** — a "post to both" pair shows up once per family feed; a member of both sees it twice when switching. Cosmetic only.
 - **Retire `users.is_demo`** — the demo world is tenant `demo` now; the flag only survives for the demo-token auth path and the admin users filter.
 - **Cloudflare Queues** for fan-out (e.g., notify all family members when a post is created).
-- **Cloudflare Stream** if video grows past short clips (paid, but native HLS + transcoding). Today the phone compresses 20 s clips to H.265 and R2 stores them.
+- **Cloudflare Stream** if video grows past short clips (paid, but native HLS + transcoding). Today the phone compresses 30 s clips to H.265 and R2 stores them.

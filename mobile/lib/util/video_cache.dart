@@ -6,7 +6,7 @@ import '../api/api_client.dart';
 import '../models/models.dart';
 
 // Own cache: the default one holds 200 objects for all images, so feed
-// scrolling would evict a played video. 20 videos ≈ 200 MB at most.
+// scrolling would evict a played video. 20 videos ≈ 460 MB at most (30 s at 6 Mbit/s).
 final _videoCache = CacheManager(Config(
   'familygramVideo',
   maxNrOfCacheObjects: 20,

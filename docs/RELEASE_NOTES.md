@@ -6,6 +6,19 @@ Update with `make release-note` (opens this file in `$EDITOR`) or `make release-
 
 ---
 
+## v1.8.0 — 2026-12-29
+
+### Added
+- feat: show photo debug info to admins
+- feat: show storage use and cost in the admin panel
+- feat: sharper videos up to 30 seconds
+- feat: show video debug info to admins
+
+### Fixed
+- fix: let Android users unlock the app with fingerprint, face or PIN
+
+---
+
 ## v1.7.0 — 2026-12-16
 
 ### Added

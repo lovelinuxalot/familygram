@@ -21,6 +21,12 @@ When it is on:
 - The upload screen shows `Source:` and `Output:` lines for a picked video:
   resolution, duration, size and average bitrate.
 - The video viewer shows the same line for the played file.
+- The upload screen shows one line for the photo on screen:
+  `Photo <n>: picked <size> · upload <w>×<h> <size> · feed <size>`. `picked` is
+  the picker's output (JPEG q95 for most photos, 4096 px maximum), not the
+  original library file. `upload` is the full WebP that post detail and the
+  viewer show. `feed` is the smaller WebP of the feed and the profile grids.
+- The photo viewer shows `<w>×<h> · <size>` of the full file on screen.
 
 The bitrate is `size × 8 / duration`, so it includes the audio (about
 0.13 Mbit/s) and the MP4 container. MB is 1,000,000 bytes, the same as `ffprobe`.

@@ -17,6 +17,7 @@ import '../state/auth.dart';
 import '../state/debug_info.dart';
 import '../state/feed.dart';
 import '../state/tenant.dart';
+import '../util/bytes.dart';
 import '../util/error_message.dart';
 import '../util/log.dart';
 import '../util/time.dart';
@@ -153,7 +154,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       for (final x in picked) {
         final raw = await x.readAsBytes();
         final p = await _processImage(raw);
-        processed.add(_PickedItem(source: x, full: p.full, thumb: p.thumb, width: p.width, height: p.height));
+        processed.add(_PickedItem(source: x, full: p.full, thumb: p.thumb, width: p.width, height: p.height, pickedBytes: raw.length));
       }
       if (!mounted) return;
       setState(() {
@@ -300,7 +301,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       }
       setState(() {
         // New item has no mediaId, so a retry uploads the cropped version.
-        _items[j] = _PickedItem(source: old.source, full: p.full, thumb: p.thumb, width: p.width, height: p.height);
+        _items[j] = _PickedItem(source: old.source, full: p.full, thumb: p.thumb, width: p.width, height: p.height, pickedBytes: old.pickedBytes);
         _processing = false;
       });
       if (_previewCtrl.hasClients) _previewCtrl.jumpToPage(j);
@@ -472,6 +473,23 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                 ],
                 if (_items.isNotEmpty) ...[
                   _carouselPreview(),
+                  if (ref.watch(showDebugInfoProvider)) ...[
+                    const SizedBox(height: 8),
+                    AnimatedBuilder(
+                      animation: _previewCtrl,
+                      builder: (_, __) {
+                        // Same clamp as the n/N counter: after a remove, page can point past the last photo.
+                        final i = (_previewCtrl.hasClients && _previewCtrl.page != null ? _previewCtrl.page!.round() : 0)
+                            .clamp(0, _items.length - 1);
+                        final it = _items[i];
+                        return Text(
+                          'Photo ${i + 1}: picked ${formatBytes(it.pickedBytes)} · upload ${it.width}×${it.height} '
+                          '${formatBytes(it.full.length)} · feed ${formatBytes(it.thumb.length)}',
+                          style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                        );
+                      },
+                    ),
+                  ],
                   const SizedBox(height: 8),
                   Text(
                     '${_items.length} of $_maxMedia photo${_maxMedia == 1 ? "" : "s"}',
@@ -729,10 +747,11 @@ class _PickedItem {
   final Uint8List thumb;
   final int width;
   final int height;
+  final int pickedBytes; // for the admin debug-info line
   // Set once this photo has uploaded to /media. Kept across a failed submit so
   // a retry only re-sends the photos that didn't make it.
   String? mediaId;
-  _PickedItem({required this.source, required this.full, required this.thumb, required this.width, required this.height});
+  _PickedItem({required this.source, required this.full, required this.thumb, required this.width, required this.height, required this.pickedBytes});
 }
 
 Future<_Processed> _processImage(Uint8List bytes) async {

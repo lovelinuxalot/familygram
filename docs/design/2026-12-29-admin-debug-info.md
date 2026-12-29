@@ -1,6 +1,6 @@
 # Admin debug info
 
-Status: implemented, 2026-12-29. Spec review: 2 rounds. Round 1 changed the server flag to a device flag. Implementation review: 1 round, minor findings only.
+Status: implemented, 2026-12-29. Spec review: 2 rounds. Round 1 changed the server flag to a device flag. Photo sections §7 to §8a: 2 more rounds, implemented; implementation review 1 round, minor findings only. Implementation review: 1 round, minor findings only.
 
 ## Goal
 
@@ -30,7 +30,7 @@ In scope:
 - Video data on the upload screen (source and output) and in the video viewer.
 - A short section in `docs/LOGGING.md`.
 
-Out of scope: Worker changes, photo data, the video-track bitrate without audio, and the video quality change.
+Out of scope: Worker changes, the video-track bitrate without audio, and the video quality change. Photo data was added later (§7, §8).
 
 ## Design
 
@@ -72,6 +72,41 @@ When debug info is on, one line of white 12 px text shows on a `Colors.black54` 
 
 Change the opening sentence, which says there is a single switch. Add a short section "In-app debug info (admins)". It says what the switch shows, that it is per device, and that it does not change `DEBUG_LOGGING` or `flog`.
 
+## Photo debug info (added 2026-12-29)
+
+The owner asked for photo data in the same way. The same switch and the same gate (`showDebugInfoProvider`) apply.
+
+### 7. New post screen, photos (`mobile/lib/screens/upload.dart`)
+
+`_PickedItem` gets `pickedBytes`: the byte count of the file that the picker gives, read in `_ingest` from the bytes it already has. A re-crop keeps the `pickedBytes` of the original pick.
+
+When debug info is on, one line of grey 12 px text shows under the photo carousel, for the photo on screen:
+
+`Photo <n>: picked <size> · upload <w>×<h> <size> · feed <size>`
+
+- `picked` is the picker's output, not the original library file (`maxWidth: 4096, imageQuality: 95`): JPEG q95 for most photos, PNG for PNG sources and for images with alpha, GIF for GIF on iOS. It can be larger than the original HEIC. The line shows no resolution for it.
+- `upload` is the full WebP (2000 px short edge, quality 82) with its dimensions from `_PickedItem`. The post detail screen and the photo viewer show this file.
+- `feed` is the WebP with a 1200 px short edge. The feed and the profile grids show it.
+
+The line uses a second `AnimatedBuilder` on `_previewCtrl`, with the same clamp as the `n/N` counter. It shows also for a single photo. `build` reads no files: the sizes come from the byte arrays in memory.
+
+### 8. Photo viewer (`mobile/lib/screens/image_viewer.dart`)
+
+`ImageViewerScreen` becomes a `ConsumerStatefulWidget`. When debug info is on and the viewer has a `post`, one line shows at the top, in the same style as the video viewer: `<w>×<h> · <size>` for the photo on screen.
+
+- `<w>×<h>` comes from `post.media[i]`. Missing values show `?`.
+- `<size>` is the length of the full file in the cache that `CachedNetworkImage` uses (`DefaultCacheManager`, key `cacheKey ?? url`; `MediaImage` sets no cache manager and no disk size limit).
+  1. Read `(await DefaultCacheManager().getFileFromCache(key))?.file`. This has no expiry check. The Worker sends `max-age=900`, and the signed URL expires after 1 hour, so a new download of an old entry can fail while the photo still shows from the cache.
+  2. Only if that is null, call `getSingleFile(url, key: cacheKey)`. The feed caches only the feed tier, so the full file is often not in the cache when the viewer opens. The cache manager joins this call with the download that `MediaImage` started while both run.
+- The viewer reads a size only while `showDebugInfoProvider` is true. `build` starts the read for the page on screen when that page has no size and no read in progress. The read checks `mounted` before `setState`. Only non-null sizes go into the map, so `build` reads no files. A page without a size shows `…`. A failed read keeps `…` and does not change how the image loads.
+- The single-photo legacy shape has no `post`, so it shows no line.
+
+The size text uses `formatBytes` (`mobile/lib/util/bytes.dart`).
+
+### 8a. `docs/LOGGING.md`
+
+Add the photo line of the New post screen and the photo viewer line to the "In-app debug info (admins)" list. Say that `picked` is the picker's output and not the original file.
+
 ## Test
 
 No unit test. The repo has no Flutter test setup (`mobile/test/` and `flutter_test` do not exist), and the formatter is one division.
@@ -83,7 +118,9 @@ No unit test. The repo has no Flutter test setup (`mobile/test/` and `flutter_te
    3. Post it and open it. The viewer shows the line.
    4. Download the posted file from local R2 and run `ffprobe`. The size and the bitrate on screen match `ffprobe` to the first decimal.
    5. Turn the switch off. The lines go away.
-3. Demoted admin: turn the switch on as admin A. Remove the admin role of A with a second admin. Restart the app on the device of A. The upload screen and the viewer show no lines.
+3. Photos, as an admin with debug info on: pick two photos. The line under the carousel changes when you swipe. Crop one photo: its `upload` values change, and its `picked` value stays. Write down the `upload <w>×<h> <size>` of each photo. Post. In the feed, tap the post to open the viewer. For each photo, the viewer line is the same as the `upload` values that you wrote down. Check this also for a single-photo post. While you do this, run `wrangler tail` on the local Worker: expect one `GET /media/posts/...` for each full file when the viewer first opens.
+   Then wait more than 1 hour without a pull to refresh, and open the same photo again. The size shows.
+4. Demoted admin: turn the switch on as admin A. Remove the admin role of A with a second admin. Restart the app on the device of A. The upload screen, the video viewer and the photo viewer show no lines.
 
 ## Rollout
 

@@ -118,7 +118,7 @@ class _VideoViewerScreenState extends ConsumerState<VideoViewerScreen> {
                         if (ref.watch(showDebugInfoProvider))
                           Positioned(
                             top: 8, left: 8, right: 8,
-                            child: Center(child: DecoratedBox(
+                            child: IgnorePointer(child: Center(child: DecoratedBox(
                               decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -133,7 +133,7 @@ class _VideoViewerScreenState extends ConsumerState<VideoViewerScreen> {
                                   textAlign: TextAlign.center,
                                 ),
                               ),
-                            )),
+                            ))),
                           ),
                         if (_recording)
                           const Positioned(

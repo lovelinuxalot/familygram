@@ -21,6 +21,13 @@ class CompressedVideo {
   const CompressedVideo(this.path, this.width, this.height, this.durationMs);
 }
 
+// Debug-info line, e.g. "1080×1920 · 20.0 s · 10.4 MB · 4.2 Mbit/s". The bitrate includes audio and container.
+String videoStats({required int bytes, required int durationMs, required int width, required int height}) {
+  final rate = durationMs > 0 ? (bytes * 8 / (durationMs * 1000)).toStringAsFixed(1) : '?';
+  return '$width×$height · ${(durationMs / 1000).toStringAsFixed(1)} s · '
+      '${(bytes / 1e6).toStringAsFixed(1)} MB · $rate Mbit/s';
+}
+
 // User-facing failure from the native side; friendlyError shows the message.
 class VideoToolsException implements Exception {
   final String message;

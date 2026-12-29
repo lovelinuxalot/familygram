@@ -7,9 +7,11 @@ import 'package:video_player/video_player.dart';
 
 import '../models/models.dart';
 import '../state/auth.dart';
+import '../state/debug_info.dart';
 import '../util/error_message.dart';
 import '../util/share.dart';
 import '../util/video_cache.dart';
+import '../util/video_tools.dart';
 
 // Full-screen player for a video post. Plays the cached file (see video_cache.dart).
 class VideoViewerScreen extends ConsumerStatefulWidget {
@@ -24,6 +26,7 @@ class _VideoViewerScreenState extends ConsumerState<VideoViewerScreen> {
   VideoPlayerController? _ctrl;
   String? _error;
   bool _recording = false;
+  int _fileBytes = 0; // for the admin debug-info line
 
   @override
   void initState() {
@@ -42,11 +45,15 @@ class _VideoViewerScreenState extends ConsumerState<VideoViewerScreen> {
       final file = await videoFile(ref.read(apiClientProvider), widget.post);
       ctrl = VideoPlayerController.file(file);
       await ctrl.initialize();
+      final bytes = await file.length().catchError((_) => 0); // debug info only
       if (!mounted) {
         ctrl.dispose();
         return;
       }
-      setState(() => _ctrl = ctrl);
+      setState(() {
+        _ctrl = ctrl;
+        _fileBytes = bytes;
+      });
       if (!_recording) ctrl.play();
     } catch (e) {
       ctrl?.dispose();
@@ -108,6 +115,26 @@ class _VideoViewerScreenState extends ConsumerState<VideoViewerScreen> {
                               ? const SizedBox.shrink()
                               : const Icon(Icons.play_circle_fill, size: 72, color: Colors.white70, semanticLabel: 'Play'),
                         ),
+                        if (ref.watch(showDebugInfoProvider))
+                          Positioned(
+                            top: 8, left: 8, right: 8,
+                            child: Center(child: DecoratedBox(
+                              decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                child: Text(
+                                  videoStats(
+                                    bytes: _fileBytes,
+                                    durationMs: c.value.duration.inMilliseconds,
+                                    width: c.value.size.width.round(),
+                                    height: c.value.size.height.round(),
+                                  ),
+                                  style: const TextStyle(color: Colors.white, fontSize: 12),
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                            )),
+                          ),
                         if (_recording)
                           const Positioned(
                             bottom: 48,

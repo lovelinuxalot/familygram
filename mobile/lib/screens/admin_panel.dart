@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 
 import '../models/models.dart';
 import '../state/auth.dart';
+import '../state/debug_info.dart';
 import '../state/tenant.dart';
 import '../util/error_message.dart';
 import '../widgets/user_avatar.dart';
@@ -31,6 +32,16 @@ class _AdminPanelScreenState extends ConsumerState<AdminPanelScreen> with Single
     return Scaffold(
       appBar: AppBar(
         title: const Text('Family admin'),
+        actions: [
+          Consumer(builder: (_, ref, __) {
+            final on = ref.watch(debugInfoProvider);
+            return IconButton(
+              tooltip: on ? 'Debug info: on' : 'Debug info: off',
+              icon: Icon(on ? Icons.bug_report : Icons.bug_report_outlined),
+              onPressed: () => ref.read(debugInfoProvider.notifier).set(!on),
+            );
+          }),
+        ],
         bottom: TabBar(
           controller: _tabs,
           tabs: const [Tab(text: 'Allowlist'), Tab(text: 'Members'), Tab(text: 'Families')],

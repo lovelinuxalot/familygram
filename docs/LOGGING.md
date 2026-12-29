@@ -1,8 +1,30 @@
 # Logging & debug toggle
 
-Familygram has a single switch — the Worker secret `DEBUG_LOGGING` — that
-controls verbose logging across **both the Worker and the iOS/Android app**.
-Toggle it without redeploying anything; errors are never silenced.
+Familygram has two debug switches:
+
+- The Worker secret `DEBUG_LOGGING` controls verbose logging across **both the
+  Worker and the iOS/Android app**. Toggle it without redeploying anything;
+  errors are never silenced.
+- The admin-panel "debug info" switch shows technical data on screen. It does
+  not change logging. See [In-app debug info (admins)](#in-app-debug-info-admins).
+
+---
+
+## In-app debug info (admins)
+
+The bug icon in the admin panel app bar turns on debug info for this device.
+The setting is stored on the device, so it does not follow the account to other
+devices. Only admins see the data. It does not change `DEBUG_LOGGING` or `flog`.
+
+When it is on:
+
+- The upload screen shows `Source:` and `Output:` lines for a picked video:
+  resolution, duration, size and average bitrate.
+- The video viewer shows the same line for the played file.
+
+The bitrate is `size × 8 / duration`, so it includes the audio (about
+0.13 Mbit/s) and the MP4 container. MB is 1,000,000 bytes, the same as `ffprobe`.
+See `docs/design/2026-12-29-admin-debug-info.md`.
 
 ---
 

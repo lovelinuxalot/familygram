@@ -14,6 +14,7 @@ import 'package:image_picker/image_picker.dart';
 import '../api/api_client.dart';
 import '../models/models.dart';
 import '../state/auth.dart';
+import '../state/debug_info.dart';
 import '../state/feed.dart';
 import '../state/tenant.dart';
 import '../util/error_message.dart';
@@ -216,8 +217,10 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
         format: CompressFormat.webp,
         keepExif: false,
       );
+      final sourceBytes = await File(x.path).length().catchError((_) => 0); // debug info only
+      final outBytes = await File(out.path).length();
       flog('video: ${out.width}x${out.height} ${out.durationMs}ms '
-          '${(File(out.path).lengthSync() / 1024 / 1024).toStringAsFixed(2)}MB cover=${(cover.length / 1024).round()}KB');
+          '${(outBytes / 1024 / 1024).toStringAsFixed(2)}MB cover=${(cover.length / 1024).round()}KB');
       if (!mounted) {
         File(out.path).delete().ignore();
         File(x.path).delete().ignore();
@@ -226,7 +229,7 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
       final done = out;
       out = null;
       setState(() {
-        _video = _PickedVideo(source: x, out: done, cover: cover);
+        _video = _PickedVideo(source: x, out: done, cover: cover, probe: probe, sourceBytes: sourceBytes, outBytes: outBytes);
         _processing = false;
         _videoStage = null;
       });
@@ -459,6 +462,14 @@ class _UploadScreenState extends ConsumerState<UploadScreen> {
                     _pickerButtons(),
                 ],
                 if (_video != null) _videoPreview(),
+                if (_video != null && ref.watch(showDebugInfoProvider)) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    'Source: ${videoStats(bytes: _video!.sourceBytes, durationMs: _video!.probe.durationMs, width: _video!.probe.width, height: _video!.probe.height)}\n'
+                    'Output: ${videoStats(bytes: _video!.outBytes, durationMs: _video!.out.durationMs, width: _video!.out.width, height: _video!.out.height)}',
+                    style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+                  ),
+                ],
                 if (_items.isNotEmpty) ...[
                   _carouselPreview(),
                   const SizedBox(height: 8),
@@ -696,10 +707,14 @@ class _PickedVideo {
   final XFile source;
   final CompressedVideo out;
   final Uint8List cover;
+  // For the admin debug-info lines.
+  final VideoProbe probe;
+  final int sourceBytes;
+  final int outBytes;
   // Resume state for Retry.
   String? mediaId;
   bool coverDone = false;
-  _PickedVideo({required this.source, required this.out, required this.cover});
+  _PickedVideo({required this.source, required this.out, required this.cover, required this.probe, required this.sourceBytes, required this.outBytes});
 
   // The picker's copy of the source can be hundreds of MB.
   void deleteFiles() {

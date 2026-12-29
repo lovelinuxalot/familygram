@@ -47,3 +47,42 @@ function timingSafeEqual(a: string, b: string): boolean {
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
 }
+
+export interface StorageCount { count: number; bytes: number }
+export interface StorageSummary {
+  totalBytes: number;
+  videos: StorageCount;
+  photos: StorageCount;
+  users: Map<string, { videos: StorageCount; photos: StorageCount }>;
+}
+
+// Groups R2 objects into photo and video items per user. See docs/design/2026-12-29-admin-storage.md §1.
+export function summarizeStorage(objects: { key: string; size: number }[]): StorageSummary {
+  const items = new Map<string, { userId: string; bytes: number; video: boolean }>();
+  let totalBytes = 0;
+  for (const o of objects) {
+    totalBytes += o.size;
+    const m = /^posts\/([^/]+)\/([^/]+)$/.exec(o.key);
+    if (!m) continue;
+    const userId = m[1]!;
+    const file = m[2]!;
+    const name = file.replace(/\.[^.]*$/, '').replace(/_thumb$/, '');
+    const id = `${userId}/${name}`;
+    const item = items.get(id) ?? { userId, bytes: 0, video: false };
+    item.bytes += o.size;
+    if (file.endsWith('.mp4')) item.video = true;
+    items.set(id, item);
+  }
+  const videos = { count: 0, bytes: 0 };
+  const photos = { count: 0, bytes: 0 };
+  const users = new Map<string, { videos: StorageCount; photos: StorageCount }>();
+  for (const it of items.values()) {
+    const u = users.get(it.userId) ?? { videos: { count: 0, bytes: 0 }, photos: { count: 0, bytes: 0 } };
+    for (const c of it.video ? [videos, u.videos] : [photos, u.photos]) {
+      c.count += 1;
+      c.bytes += it.bytes;
+    }
+    users.set(it.userId, u);
+  }
+  return { totalBytes, videos, photos, users };
+}

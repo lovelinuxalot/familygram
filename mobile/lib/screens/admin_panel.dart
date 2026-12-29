@@ -6,6 +6,7 @@ import '../models/models.dart';
 import '../state/auth.dart';
 import '../state/debug_info.dart';
 import '../state/tenant.dart';
+import '../util/bytes.dart';
 import '../util/error_message.dart';
 import '../widgets/user_avatar.dart';
 
@@ -21,7 +22,7 @@ class _AdminPanelScreenState extends ConsumerState<AdminPanelScreen> with Single
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 3, vsync: this);
+    _tabs = TabController(length: 4, vsync: this);
   }
 
   @override
@@ -44,14 +45,94 @@ class _AdminPanelScreenState extends ConsumerState<AdminPanelScreen> with Single
         ],
         bottom: TabBar(
           controller: _tabs,
-          tabs: const [Tab(text: 'Allowlist'), Tab(text: 'Members'), Tab(text: 'Families')],
+          tabs: const [Tab(text: 'Allowlist'), Tab(text: 'Members'), Tab(text: 'Families'), Tab(text: 'Storage')],
         ),
       ),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 600),
-          child: TabBarView(controller: _tabs, children: const [_AllowlistTab(), _MembersTab(), _FamiliesTab()]),
+          child: TabBarView(controller: _tabs, children: const [_AllowlistTab(), _MembersTab(), _FamiliesTab(), _StorageTab()]),
         ),
+      ),
+    );
+  }
+}
+
+// ─── Storage tab ───────────────────────────────────────────────────────────
+// See docs/design/2026-12-29-admin-storage.md.
+class _StorageTab extends ConsumerStatefulWidget {
+  const _StorageTab();
+  @override
+  ConsumerState<_StorageTab> createState() => _StorageTabState();
+}
+
+class _StorageTabState extends ConsumerState<_StorageTab> {
+  AdminStorage? _data;
+  bool _loading = true;
+  Object? _error;
+
+  @override
+  void initState() { super.initState(); _load(); }
+
+  Future<void> _load() async {
+    try {
+      final data = await ref.read(apiClientProvider).adminStorage();
+      if (!mounted) return;
+      setState(() { _data = data; _error = null; _loading = false; });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() { _error = e; _loading = false; });
+    }
+  }
+
+  String _count(StorageCount c) => '${c.count} · ${formatBytes(c.bytes)}';
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    final d = _data;
+    final scheme = Theme.of(context).colorScheme;
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(16),
+        children: d == null
+            ? [Padding(padding: const EdgeInsets.only(top: 48), child: Text(friendlyError(_error), textAlign: TextAlign.center))]
+            : [
+                // A failed refresh keeps the last data and shows the error above it.
+                if (_error != null)
+                  Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(friendlyError(_error), style: TextStyle(color: scheme.error))),
+                LinearProgressIndicator(
+                  value: (d.totalBytes / d.freeTierBytes).clamp(0.0, 1.0),
+                  minHeight: 10,
+                  borderRadius: BorderRadius.circular(5),
+                  semanticsLabel: 'Storage used',
+                ),
+                const SizedBox(height: 8),
+                Text('${formatBytes(d.totalBytes)} of ${formatBytes(d.freeTierBytes)} free tier'),
+                if (d.overBytes > 0) ...[
+                  const SizedBox(height: 4),
+                  Text('${formatBytes(d.overBytes)} over the free tier · about \$${d.monthlyCostUsd.toStringAsFixed(2)} per month storage cost',
+                      style: TextStyle(color: scheme.error)),
+                ],
+                if (d.totalBytes >= d.freeTierBytes * 0.8) ...[
+                  const SizedBox(height: 4),
+                  Text('Over 80% of the free tier. Plan the move to Backblaze B2.',
+                      style: TextStyle(color: Colors.orange.shade800)),
+                ],
+                const SizedBox(height: 8),
+                ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.videocam), title: const Text('Videos'), trailing: Text(_count(d.videos))),
+                ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.photo), title: const Text('Photos'), trailing: Text(_count(d.photos))),
+                const Divider(),
+                Text('Users', style: Theme.of(context).textTheme.titleMedium),
+                for (final u in d.users)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(u.displayName ?? 'Deleted user'),
+                    subtitle: Text('Videos ${_count(u.videos)}   Photos ${_count(u.photos)}'),
+                  ),
+              ],
       ),
     );
   }

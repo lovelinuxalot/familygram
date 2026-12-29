@@ -229,6 +229,12 @@ class ApiClient {
     _ensureOk(r);
   }
 
+  Future<AdminStorage> adminStorage() async {
+    final r = await _dio.get('/admin/storage');
+    _ensureOk(r);
+    return AdminStorage.fromJson(r.data as Map<String, dynamic>);
+  }
+
   Future<List<AdminUser>> adminListUsers() async {
     final r = await _dio.get('/admin/users');
     _ensureOk(r);

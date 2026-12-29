@@ -7,7 +7,7 @@ import { HTTPException } from 'hono/http-exception';
 import type { Env, Variables, AppUser } from './types';
 import { isBootstrapAdmin, isDebugEnabled, getMaxPostMedia, DEFAULT_TENANT_ID, DEMO_TENANT_ID } from './types';
 import { oryAuth, requireAdmin, requireUser, isDemoModeEnabled, mintDemoToken, parseDemoUsers } from './auth';
-import { signMediaUrl, verifyMediaSignature } from './media';
+import { signMediaUrl, summarizeStorage, verifyMediaSignature } from './media';
 import { seedImage } from './demo_seed';
 import { sendPush } from './push';
 import { newId, now, slugifyEmailToUsername } from './util';
@@ -606,6 +606,40 @@ u.delete('/admin/tenants/:id/members/:userId', requireAdmin, async (c) => {
   if ((count?.n ?? 0) <= 1) throw new HTTPException(400, { message: 'cannot remove a member from their only family' });
   await c.env.DB.prepare('DELETE FROM tenant_members WHERE tenant_id = ? AND user_id = ?').bind(tenantId, userId).run();
   return c.json({ ok: true });
+});
+
+// R2 Standard pricing, https://developers.cloudflare.com/r2/pricing/ (read 2026-12-29). The page does not define GB; 10^9 is used.
+const FREE_TIER_BYTES = 10e9;
+const PRICE_PER_GB_MONTH = 0.0185;
+
+// Storage use per kind and per user. See docs/design/2026-12-29-admin-storage.md.
+u.get('/admin/storage', requireAdmin, async (c) => {
+  const objects: { key: string; size: number }[] = [];
+  let cursor: string | undefined;
+  for (;;) {
+    const page = await c.env.MEDIA.list({ cursor, limit: 1000 });
+    for (const o of page.objects) objects.push({ key: o.key, size: o.size });
+    if (!page.truncated) break;
+    cursor = page.cursor;
+  }
+  const s = summarizeStorage(objects);
+  const names = new Map(
+    ((await c.env.DB.prepare('SELECT id, display_name FROM users').all<{ id: string; display_name: string }>()).results ?? [])
+      .map((r) => [r.id, r.display_name]),
+  );
+  const users = [...s.users.entries()]
+    .map(([id, u]) => ({ id, display_name: names.get(id) ?? null, videos: u.videos, photos: u.photos }))
+    .sort((a, b) => (b.videos.bytes + b.photos.bytes) - (a.videos.bytes + a.photos.bytes));
+  const overBytes = Math.max(0, s.totalBytes - FREE_TIER_BYTES);
+  return c.json({
+    total_bytes: s.totalBytes,
+    free_tier_bytes: FREE_TIER_BYTES,
+    over_bytes: overBytes,
+    monthly_cost_usd: Math.ceil(overBytes / 1e9) * PRICE_PER_GB_MONTH,
+    videos: s.videos,
+    photos: s.photos,
+    users,
+  });
 });
 
 u.patch('/admin/users/:id', requireAdmin, async (c) => {

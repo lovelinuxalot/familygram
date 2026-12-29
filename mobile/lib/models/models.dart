@@ -234,6 +234,50 @@ class Me {
       );
 }
 
+// Admin storage tab (from /admin/storage). See docs/design/2026-12-29-admin-storage.md.
+class StorageCount {
+  final int count;
+  final int bytes;
+  const StorageCount(this.count, this.bytes);
+  factory StorageCount.fromJson(Map<String, dynamic> j) => StorageCount(j['count'] as int, j['bytes'] as int);
+}
+
+class AdminStorageUser {
+  final String id;
+  final String? displayName; // null: a deleted account with files left in R2
+  final StorageCount videos;
+  final StorageCount photos;
+  AdminStorageUser({required this.id, this.displayName, required this.videos, required this.photos});
+  factory AdminStorageUser.fromJson(Map<String, dynamic> j) => AdminStorageUser(
+        id: j['id'] as String,
+        displayName: j['display_name'] as String?,
+        videos: StorageCount.fromJson(j['videos'] as Map<String, dynamic>),
+        photos: StorageCount.fromJson(j['photos'] as Map<String, dynamic>),
+      );
+}
+
+class AdminStorage {
+  final int totalBytes;
+  final int freeTierBytes;
+  final int overBytes;
+  final double monthlyCostUsd;
+  final StorageCount videos;
+  final StorageCount photos;
+  final List<AdminStorageUser> users;
+  AdminStorage({required this.totalBytes, required this.freeTierBytes, required this.overBytes, required this.monthlyCostUsd,
+      required this.videos, required this.photos, required this.users});
+  factory AdminStorage.fromJson(Map<String, dynamic> j) => AdminStorage(
+        totalBytes: j['total_bytes'] as int,
+        freeTierBytes: j['free_tier_bytes'] as int,
+        overBytes: j['over_bytes'] as int,
+        // JSON 0 decodes as int, so read num.
+        monthlyCostUsd: (j['monthly_cost_usd'] as num).toDouble(),
+        videos: StorageCount.fromJson(j['videos'] as Map<String, dynamic>),
+        photos: StorageCount.fromJson(j['photos'] as Map<String, dynamic>),
+        users: (j['users'] as List).map((u) => AdminStorageUser.fromJson(u as Map<String, dynamic>)).toList(),
+      );
+}
+
 // Admin-panel view of a family (from /admin/tenants).
 class AdminTenant {
   final String id;
